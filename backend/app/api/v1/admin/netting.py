@@ -16,6 +16,7 @@ from typing import Any
 from app.models.user import User, UserRole
 from app.schemas.common import APIResponse
 from app.services import netting_service as svc
+from app.services.premium_charge_service import PREMIUM_ROWS as _PREMIUM_ROWS
 
 router = APIRouter(prefix="/netting", tags=["admin-netting"])
 
@@ -921,8 +922,8 @@ async def copy(
 # ── Instrument-wise overnight premium (super admin only) ─────────────
 # Rows of the Premium tab's "Instrument" column. `admin_id` absent = the
 # platform-wide list (main Segment Settings page); present = that admin's
-# users only (the per-admin "Segment settings · <admin>" window).
-_PREMIUM_ROWS = ("CRYPTO", "CRYPTO_OPT")
+# users only (the per-admin "Segment settings · <admin>" window). Allowed
+# segment rows: premium_charge_service.PREMIUM_ROWS (crypto, crypto option, forex).
 
 
 async def _premium_scope(admin_id: str | None) -> PydanticObjectId | None:
