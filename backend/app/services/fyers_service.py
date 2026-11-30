@@ -32,7 +32,7 @@ from urllib.parse import urlencode
 import httpx
 
 from app.models.fyers_settings import FyersSettings
-from app.utils.crypto import decrypt, encrypt
+from app.utils.crypto import decrypt, encrypt, secret_hint
 from app.utils.decimal_utils import to_decimal
 from app.utils.time_utils import now_utc
 
@@ -176,6 +176,14 @@ async def exchange_code(auth_code: str) -> FyersSettings:
     token = body.get("access_token")
     if not token:
         detail = body.get("message") or body.get("s") or r.text[:300]
+        if "app id hash" in str(detail).lower():
+            # The hash is sha256(app_id:secret), so Fyers rejecting it means
+            # the stored secret is not this app's — usually a browser that
+            # autofilled a password into the Secret box before a Save.
+            detail = (
+                "the saved Secret ID does not match this App ID on Fyers. "
+                "Copy the Secret ID from myapi.fyers.in, paste it, Save, then Connect again"
+            )
         row.is_connected = False
         row.last_error = str(detail)[:500]
         await _save(row)
@@ -205,6 +213,7 @@ async def status() -> dict[str, Any]:
     return {
         "app_id": row.app_id,
         "has_secret": bool(row.encrypted_secret),
+        "secret_hint": secret_hint(_secret_of(row)),
         "redirect_url": row.redirect_url,
         "connected": bool(row.is_connected and row.access_token),
         "enabled": bool(row.enabled),
