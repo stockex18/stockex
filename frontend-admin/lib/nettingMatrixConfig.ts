@@ -49,8 +49,8 @@ export function categoriesFor(role: string | undefined | null): CategoryDef[] {
   return role === "SUPER_ADMIN" ? SETTING_CATEGORIES : SETTING_CATEGORIES.filter((c) => !c.superAdminOnly);
 }
 
-/** Rows the overnight premium applies to (crypto only for now). */
-export const PREMIUM_ROWS = new Set(["CRYPTO", "CRYPTO_OPT"]);
+/** Rows the overnight premium applies to (backend: premium_charge_service.PREMIUM_ROWS). */
+export const PREMIUM_ROWS = new Set(["CRYPTO", "CRYPTO_OPT", "FOREX"]);
 
 export const CATEGORY_FIELDS: Record<string, FieldDef[]> = {
   lot: [

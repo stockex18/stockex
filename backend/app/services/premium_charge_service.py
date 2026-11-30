@@ -1,4 +1,4 @@
-"""Overnight PREMIUM charge on carried positions — crypto only for now.
+"""Overnight PREMIUM charge on carried positions — crypto and forex.
 
 A position that is still open at the segment's premium time (`premiumTime`,
 IST) and was opened before that moment pays the premium once for that day. It
@@ -43,8 +43,8 @@ logger = logging.getLogger(__name__)
 
 ZERO = Decimal("0")
 
-#: Wallet kinds the premium applies to. Forex / others can join later.
-PREMIUM_KINDS: tuple[str, ...] = ("CRYPTO",)
+#: Admin-matrix rows the premium applies to (Segment Settings → Premium).
+PREMIUM_ROWS: tuple[str, ...] = ("CRYPTO", "CRYPTO_OPT", "FOREX")
 
 _stop = False
 
@@ -90,11 +90,13 @@ def is_due(opened_at: datetime | None, cutoff: datetime, now: datetime) -> bool:
 
 
 async def _segments() -> list[str]:
-    from app.services import wallet_kinds
+    """Every instrument segment that resolves to a premium row — includes the
+    non-enum feed segments (Infoway FOREX, CRYPTO_PERPETUAL)."""
+    from app.services import netting_service
 
     out: list[str] = []
-    for kind in PREMIUM_KINDS:
-        out.extend(wallet_kinds.segments_for_kind(kind))
+    for row in PREMIUM_ROWS:
+        out.extend(netting_service.instrument_segments_for(row))
     return out
 
 
