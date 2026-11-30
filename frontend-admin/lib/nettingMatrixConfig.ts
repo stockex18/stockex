@@ -173,18 +173,9 @@ export const CATEGORY_FIELDS: Record<string, FieldDef[]> = {
       ],
     },
     { key: "spreadPips", label: "Spread (pips)", type: "number" },
-    {
-      key: "swapType",
-      label: "Swap Type",
-      type: "select",
-      options: [
-        { v: "points", l: "Points" },
-        { v: "percentage", l: "Percentage" },
-      ],
-    },
-    { key: "swapLong", label: "Swap Long", type: "number" },
-    { key: "swapShort", label: "Swap Short", type: "number" },
-    { key: "swapTime", label: "Swap Time (IST)", type: "time" },
+    // Swap Type / Long / Short / Time used to sit here. Nothing ever charged
+    // them (saved, never read), so they're hidden; the overnight charge lives
+    // in the Premium tab and Carry Fwd Charge below. Backend fields kept.
     { key: "carryForwardChargePercent", label: "Carry Fwd Charge (%)", type: "number" },
   ],
   block: [

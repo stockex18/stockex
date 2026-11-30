@@ -139,6 +139,7 @@ export function FyersSetupCard() {
           <div>
             <label className="text-xs font-semibold text-muted-foreground">App ID</label>
             <Input
+              autoComplete="off"
               value={appId}
               onChange={(e) => setAppId(e.target.value)}
               placeholder="e.g. XB12345-100"
@@ -147,10 +148,17 @@ export function FyersSetupCard() {
           </div>
           <div>
             <label className="text-xs font-semibold text-muted-foreground">
-              Secret ID {s.has_secret ? <span className="text-primary">· saved</span> : null}
+              Secret ID {s.has_secret ? <span className="text-primary">· saved {s.secret_hint}</span> : null}
             </label>
             <Input
               type="password"
+              // Without this the browser autofills the admin LOGIN password here,
+              // and a Save then overwrites the real secret (Fyers "invalid app id
+              // hash" every morning, 26–30 Nov).
+              name="fyers-app-secret"
+              autoComplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore
               value={secret}
               onChange={(e) => setSecret(e.target.value)}
               placeholder={s.has_secret ? "Leave blank to keep the saved one" : "Paste the secret"}

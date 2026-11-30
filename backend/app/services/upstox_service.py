@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 import httpx
 
 from app.models.upstox_settings import UpstoxSettings
-from app.utils.crypto import decrypt, encrypt
+from app.utils.crypto import decrypt, encrypt, secret_hint
 from app.utils.time_utils import now_utc
 
 logger = logging.getLogger(__name__)
@@ -178,6 +178,7 @@ async def status() -> dict[str, Any]:
     return {
         "api_key": row.api_key,
         "has_secret": bool(row.encrypted_api_secret),
+        "secret_hint": secret_hint(_secret_of(row)),
         "redirect_url": row.redirect_url,
         "connected": bool(row.is_connected and row.access_token),
         "enabled": bool(row.enabled),
