@@ -96,3 +96,11 @@ def mask_secret(value: str, *, keep_head: int = 2, keep_tail: int = 1) -> str:
         + "*" * (len(value) - keep_head - keep_tail)
         + value[-keep_tail:]
     )
+
+
+def secret_hint(value: str, *, tail: int = 2) -> str:
+    """'••••K9' — just enough of a stored secret for an admin to tell whether
+    it is the one on the provider's dashboard. Empty when nothing is stored."""
+    if not value:
+        return ""
+    return "••••" + (value[-tail:] if len(value) > tail * 3 else "")

@@ -145,6 +145,7 @@ export function UpstoxSetupCard() {
           <div>
             <label className="text-xs font-semibold text-muted-foreground">API key</label>
             <Input
+              autoComplete="off"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="From the Upstox developer console"
@@ -153,10 +154,17 @@ export function UpstoxSetupCard() {
           </div>
           <div>
             <label className="text-xs font-semibold text-muted-foreground">
-              API secret {s.has_secret ? <span className="text-primary">· saved</span> : null}
+              API secret {s.has_secret ? <span className="text-primary">· saved {s.secret_hint}</span> : null}
             </label>
             <Input
               type="password"
+              // Without this the browser autofills the admin LOGIN password here,
+              // and a Save then overwrites the real secret (Fyers "invalid app id
+              // hash" every morning, 26–30 Nov).
+              name="upstox-api-secret"
+              autoComplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore
               value={apiSecret}
               onChange={(e) => setApiSecret(e.target.value)}
               placeholder={s.has_secret ? "Leave blank to keep the saved one" : "Paste the secret"}

@@ -842,6 +842,8 @@ export const LeadsAPI = {
 export type UpstoxStatus = {
   api_key: string;
   has_secret: boolean;
+  /** '••••K9' — tail of the stored secret, to compare with the provider. */
+  secret_hint?: string;
   redirect_url: string;
   connected: boolean;
   enabled: boolean;
@@ -863,6 +865,8 @@ export const UpstoxAPI = {
 export type FyersStatus = {
   app_id: string;
   has_secret: boolean;
+  /** '••••K9' — tail of the stored secret, to compare with the provider. */
+  secret_hint?: string;
   redirect_url: string;
   connected: boolean;
   enabled: boolean;
