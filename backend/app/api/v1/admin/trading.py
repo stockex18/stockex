@@ -1572,7 +1572,7 @@ async def admin_edit_position(
     # block after the save can move it on the wallet; None = no re-balance.
     margin_delta: Any = None
     if ("avg_price" in payload or "quantity" in payload) and p.status == PositionStatus.OPEN:
-        from app.services import wallet_service as _ws_chk
+        from app.services import wallet_router as _wr_chk
         from app.services.market_data_service import (
             get_usd_inr_rate as _get_usd_inr_rate,
             is_usd_quoted_segment as _is_usd_quoted_segment,
@@ -1635,7 +1635,9 @@ async def admin_edit_position(
         # admin gets a clear "insufficient margin" popup and the position
         # stays unchanged — no half-edited row, no silent over-leverage.
         if margin_delta > 0:
-            _w = await _ws_chk.get_or_create(p.user_id)
+            # The trade's OWN wallet (MCX / crypto / … segment wallet under
+            # multi-wallet), not the Main wallet — that is where its margin sits.
+            _w = await _wr_chk.get(p.user_id, p.segment_type)
             _avail = _to_decimal(_w.available_balance) + _to_decimal(_w.credit_limit)
             if _avail < margin_delta:
                 raise HTTPException(
@@ -1679,13 +1681,13 @@ async def admin_edit_position(
     # tracker (so the edited qty shows everywhere, not only the P&L) and the
     # floating P&L (so the strip is correct immediately, not next tick).
     if margin_delta is not None and margin_delta != 0:
-        from app.services import wallet_service as _ws2
+        from app.services import wallet_router as _wr2
 
         try:
             if margin_delta > 0:
-                await _ws2.block_margin(p.user_id, margin_delta)
+                await _wr2.block_margin(p.user_id, p.segment_type, margin_delta)
             else:
-                await _ws2.release_margin(p.user_id, -margin_delta)
+                await _wr2.release_margin(p.user_id, p.segment_type, -margin_delta)
         except Exception:
             logger.exception(
                 "admin_edit_position_wallet_rebalance_failed", extra={"pos_id": str(p.id)}
@@ -1716,11 +1718,15 @@ async def admin_edit_position(
     # adjust() call writes its own REVERSAL ledger row.
     if realized_delta is not None and realized_delta != 0:
         from app.models.transaction import TransactionType
-        from app.services import wallet_service as _ws
+        from app.services import wallet_router as _wr
 
         try:
-            await _ws.adjust(
+            # Same wallet the trade's P&L was booked to (MCX P&L → MCX wallet),
+            # not always Main — a correction used to land on Main while the
+            # original loss stayed on the segment wallet.
+            await _wr.reverse(
                 p.user_id,
+                p.segment_type,
                 realized_delta,
                 transaction_type=TransactionType.REVERSAL,
                 narration=(
@@ -1850,6 +1856,7 @@ async def admin_reopen_position(
 
     from app.models.transaction import TransactionType
     from app.services import position_service as _ps
+    from app.services import wallet_router as _wr
     from app.services import wallet_service as _ws
     from app.utils.decimal_utils import to_decimal as _td
     from app.utils.time_utils import now_utc as _now_utc
@@ -1906,6 +1913,13 @@ async def admin_reopen_position(
                     booked_total += abs(_td(r.amount or 0))
         except Exception:
             logger.exception("reopen_lookup_settlement_failed", extra={"pos_id": str(p.id)})
+            booked_total = _Decimal("0")
+
+        # Multi-wallet: the close was booked on the trade's SEGMENT wallet, whose
+        # shortfall sits in that wallet's own settlement_outstanding (no BOOKED
+        # row on Main). `_wr.reverse` below pays that off first, so this
+        # Main-wallet unwind must not run as well.
+        if _wr.enabled():
             booked_total = _Decimal("0")
 
         # Reduce settlement_outstanding first (atomic-ish — wallet save
@@ -1984,8 +1998,12 @@ async def admin_reopen_position(
         cash_refund = (realized + booked_total if realized < 0 else realized) - closing_brokerage
         if cash_refund != _Decimal("0"):
             try:
-                await _ws.adjust(
+                # Back onto the wallet the close was booked to (MCX close → MCX
+                # wallet). It used to always credit Main, leaving the loss on
+                # the segment wallet and the refund on Main.
+                await _wr.reverse(
                     p.user_id,
+                    p.segment_type,
                     -cash_refund,
                     transaction_type=TransactionType.REVERSAL,
                     narration=(
@@ -2140,7 +2158,7 @@ async def admin_reopen_position(
     #       the position to come back even if the user is short on
     #       margin — so swallow that and let the operator reconcile.
     try:
-        await _ws.block_margin(p.user_id, _td(p.margin_used or 0))
+        await _wr.block_margin(p.user_id, p.segment_type, _td(p.margin_used or 0))
     except Exception:
         pass
 
@@ -2875,7 +2893,7 @@ async def delete_position(
     from decimal import Decimal as _Decimal
 
     from app.models.transaction import TransactionType
-    from app.services import wallet_service
+    from app.services import segment_wallet_service, wallet_router, wallet_service
     from app.utils.decimal_utils import to_decimal
 
     is_open = p.status == PositionStatus.OPEN and abs(float(p.quantity or 0)) > 1e-9
@@ -2893,7 +2911,7 @@ async def delete_position(
         try:
             margin_locked = to_decimal(p.margin_used or 0)
             if margin_locked > _Decimal("0"):
-                await wallet_service.release_margin(user_id, margin_locked)
+                await wallet_router.release_margin(user_id, p.segment_type, margin_locked)
         except Exception:
             pass
     else:
@@ -2970,6 +2988,12 @@ async def delete_position(
                             booked_total += abs(to_decimal(r.amount or 0))
                 except Exception:
                     booked_total = _Decimal("0")
+
+        # Multi-wallet: the shortfall sits in the trade's SEGMENT wallet's own
+        # settlement_outstanding; `wallet_router.reverse` in step C pays it off
+        # first, so this Main-wallet unwind must not run too.
+        if wallet_router.enabled():
+            booked_total = _Decimal("0")
 
         if booked_total > _Decimal("0"):
             try:
@@ -3064,8 +3088,10 @@ async def delete_position(
         cash_refund = (realized + booked_total if realized < 0 else realized) - closing_brokerage - opening_brokerage
         if cash_refund != _Decimal("0"):
             try:
-                await wallet_service.adjust(
+                # Same wallet the trade used (MCX → MCX wallet), not always Main.
+                await wallet_router.reverse(
                     user_id,
+                    p.segment_type,
                     -cash_refund,
                     transaction_type=TransactionType.REVERSAL,
                     narration=(
@@ -3147,7 +3173,14 @@ async def delete_position(
     try:
         from app.services import wallet_service as _ws
 
-        await _ws.recompute_used_margin(user_id)
+        if wallet_router.enabled():
+            # Main's recompute no-ops under multi-wallet — reconcile the
+            # trade's own segment wallet instead.
+            await segment_wallet_service.recompute_used_margin(
+                user_id, wallet_router.kind_for(p.segment_type)
+            )
+        else:
+            await _ws.recompute_used_margin(user_id)
     except Exception:
         pass
 

@@ -492,6 +492,68 @@ async def adjust(
     return txn
 
 
+async def refund_recovering_settlement(
+    user_id: str | PydanticObjectId, kind: str, amount: Decimal | float | int | str, *,
+    transaction_type: TransactionType, narration: str,
+    reference_type: str | None = None, reference_id: str | None = None,
+    actor_id: str | PydanticObjectId | None = None,
+) -> None:
+    """Undo money a trade moved on this segment wallet (admin reopen / delete /
+    P&L correction).
+
+    A credit first pays off the wallet's `settlement_outstanding` — the
+    shortfall a loss larger than the balance parked there (see `adjust`) — and
+    only the rest lands on `available_balance`, the same order a deposit
+    recovers it in. Undoing a close that floored the wallet therefore puts back
+    exactly what it took: the cash it debited and the debt it booked. A debit
+    (undoing a profit) is an ordinary `adjust`, floors and all.
+    """
+    _require_segment_kind(kind, "refund_recovering_settlement")
+    amt = quantize_money(to_decimal(amount))
+    if amt == ZERO:
+        return
+    if amt < ZERO:
+        await adjust(user_id, kind, amt, transaction_type=transaction_type, narration=narration,
+                     reference_type=reference_type, reference_id=reference_id, actor_id=actor_id)
+        return
+
+    coll = SegmentWallet.get_motor_collection()
+    recovered = ZERO
+    for _attempt in range(12):
+        w = await get_or_create(user_id, kind)
+        recovered = min(amt, to_decimal(w.settlement_outstanding))
+        if recovered <= ZERO:
+            recovered = ZERO
+            break
+        res = await coll.update_one(
+            {"_id": w.id, "version": w.version},
+            {"$set": {
+                "settlement_outstanding": to_decimal128(sub(w.settlement_outstanding, recovered)),
+                "version": (w.version or 0) + 1,
+            }},
+        )
+        if res.modified_count == 1:
+            bal = Decimal128(str(to_decimal(w.available_balance)))
+            await WalletTransaction(
+                user_id=PydanticObjectId(str(user_id)),
+                transaction_type=TransactionType.SETTLEMENT_OUTSTANDING_RECOVERY,
+                amount=Decimal128(str(recovered)), balance_before=bal, balance_after=bal,
+                reference_type=reference_type or f"WALLET:{kind}", reference_id=reference_id,
+                narration=f"{narration} — settlement recovered first",
+                status=TransactionStatus.COMPLETED,
+                created_by=PydanticObjectId(str(actor_id)) if actor_id else None,
+            ).insert()
+            break
+        await asyncio.sleep(0.015 * (_attempt + 1))
+    else:
+        raise RuntimeError("segment refund: too much contention")
+
+    rest = sub(amt, recovered)
+    if rest > ZERO:
+        await adjust(user_id, kind, rest, transaction_type=transaction_type, narration=narration,
+                     reference_type=reference_type, reference_id=reference_id, actor_id=actor_id)
+
+
 # ── Read helpers ──────────────────────────────────────────────────────
 async def summary(user_id: str | PydanticObjectId, kind: str) -> dict[str, Any]:
     w = await get_or_create(user_id, kind)
