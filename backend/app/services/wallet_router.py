@@ -85,6 +85,18 @@ async def adjust(user_id: str | PydanticObjectId, segment: str | None, amount, *
     return await wallet_service.adjust(user_id, amount, **kwargs)
 
 
+async def reverse(user_id: str | PydanticObjectId, segment: str | None, amount, **kwargs) -> Any:
+    """Undo money a trade moved (admin reopen / delete / P&L correction) on the
+    SAME wallet the trade used. Under multi-wallet a credit pays off that
+    wallet's settlement shortfall first; with the flag off it is the legacy
+    Main-wallet `adjust` (the caller keeps its own settlement unwind there)."""
+    if enabled():
+        return await segment_wallet_service.refund_recovering_settlement(
+            user_id, _kind_for_trade(segment, "reverse"), amount, **kwargs
+        )
+    return await wallet_service.adjust(user_id, amount, **kwargs)
+
+
 async def force_debit(user_id: str | PydanticObjectId, segment: str | None, amount, **kwargs) -> Any:
     """Debit a positive magnitude; floors at 0 with overflow → settlement
     (never raises), same contract as wallet_service.force_debit."""
