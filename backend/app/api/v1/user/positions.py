@@ -225,6 +225,35 @@ def _effective_qty(p: Position) -> tuple[float, float, int]:
     return qty, lots, stored_lot
 
 
+async def _attach_expiry(rows: list[dict]) -> list[dict]:
+    """Set each row's `expiry` to its contract's real expiry date (ISO).
+
+    The card used to guess it from the symbol, and for a monthly contract
+    (SILVERM26NOVFUT) that read the YEAR "26" as the day — "26 NOV 2026"
+    instead of the real 30 Nov. One indexed lookup for the whole page.
+    """
+    tokens = {str(r.get("instrument_token")) for r in rows if r.get("instrument_token")}
+    by_token: dict[str, str] = {}
+    if tokens:
+        try:
+            from app.models.instrument import Instrument
+
+            async for d in Instrument.get_motor_collection().find(
+                {"token": {"$in": list(tokens)}, "expiry": {"$ne": None}},
+                {"token": 1, "expiry": 1},
+            ):
+                exp = d.get("expiry")
+                if exp is not None:
+                    by_token[str(d["token"])] = (exp.date() if hasattr(exp, "date") else exp).isoformat()
+        except Exception:  # noqa: BLE001 — a lookup miss must not blank the page
+            import logging as _lg
+
+            _lg.getLogger(__name__).warning("positions_expiry_lookup_failed", exc_info=True)
+    for r in rows:
+        r["expiry"] = by_token.get(str(r.get("instrument_token") or ""))
+    return rows
+
+
 def _pos(p: Position) -> dict:
     """Position view.
 
@@ -520,7 +549,7 @@ async def open_positions(user: CurrentUser):
         d["holding_margin"] = f"{holding_margin:.2f}"
 
         out.append(d)
-    return APIResponse(data=out)
+    return APIResponse(data=await _attach_expiry(out))
 
 
 @router.get("/closed", response_model=APIResponse[list[PositionOut]])
@@ -580,7 +609,7 @@ async def closed_positions(
             "close_reason": ev.get("close_reason", "USER"),
         })
 
-    return APIResponse(data=out, total=total)
+    return APIResponse(data=await _attach_expiry(out), total=total)
 
 
 @router.post("/{position_id}/squareoff", response_model=APIResponse[dict])
@@ -1676,7 +1705,7 @@ async def list_active_trades(user: CurrentUser):
             "synthetic": True,
         })
 
-    return APIResponse(data=rows)
+    return APIResponse(data=await _attach_expiry(rows))
 
 
 @router.post("/active-trades/{trade_id}/close", response_model=APIResponse[dict])
