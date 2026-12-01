@@ -117,6 +117,10 @@ class PositionOut(BaseModel):
     # rows as e.g. "3 lots" when the real lot count is 0.1.
     lots: float | None = None
     lot_size: int | None = None
+    # The contract's real expiry date (ISO "YYYY-MM-DD") from the instrument
+    # list, for the position card's EXP chip. None for spot / when the
+    # instrument row is gone (expired contracts are purged the day after).
+    expiry: str | None = None
     avg_price: str
     ltp: str
     realized_pnl: str

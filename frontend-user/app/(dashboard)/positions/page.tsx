@@ -58,38 +58,36 @@ function fmtFeedPrice(
 }
 
 /**
- * Extract a readable expiry chip from an NSE/MCX derivative symbol,
- * including the full 4-digit year so a position that carries into the
- * next calendar year is unambiguous on screen.
+ * Readable expiry chip for a derivative position, with the 4-digit year so a
+ * contract that carries into the next year is unambiguous.
  *
- *  • Monthly (alphabetic month):   `CRUDEOIL26JUNFUT` / `NIFTY26JUN23700PE`
- *                                  → "26 JUN 2026"
- *  • Weekly NIFTY/BANKNIFTY etc:   `NIFTY2651923800PE` (YY=26, M=5,
- *                                  D=19, strike, side) → "19 MAY 2026"
- *  • Weekly Oct/Nov/Dec:           NSE encodes those single chars as
- *                                  "O" / "N" / "D" in the month slot —
- *                                  same parser handles that path.
+ *  • `expiry` (ISO date from the instrument list, sent by the positions API)
+ *    wins: "2026-11-30" → "30 NOV 2026".
+ *  • Weekly NSE symbols carry the real day: `NIFTY2651923800PE` (YY 26, M 5,
+ *    DD 19) → "19 MAY 2026"; Oct/Nov/Dec use "O"/"N"/"D" in the month slot.
+ *  • Monthly symbols (`SILVERM26NOVFUT`, `NIFTY26JUN23700PE`) do NOT carry a
+ *    day — the "26" is the YEAR. This chip used to print it as the day
+ *    ("26 NOV 2026" for a contract expiring 30 Nov), so without `expiry` a
+ *    monthly contract shows only "NOV 2026".
  *
- * Returns null for spot stocks, indices, or anything that doesn't match
- * the two encodings above. Operator request: "date show kar, actual
- * data kya hai expiry ka woh dikha" — earlier the chip dropped the
- * year and you couldn't tell a Jun-26 contract from a Jun-27 one.
+ * Returns null for spot stocks, indices, or anything unrecognised.
  */
-function extractExpiryLabel(symbol: string | null | undefined): string | null {
-  if (!symbol) return null;
-  const sym = String(symbol).toUpperCase();
+function extractExpiryLabel(
+  symbol: string | null | undefined,
+  expiry?: string | null,
+): string | null {
   const MONTH_NAMES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
                        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(expiry ?? ""));
+  if (iso) {
+    const mi = parseInt(iso[2], 10) - 1;
+    if (mi >= 0 && mi < 12) return `${iso[3]} ${MONTH_NAMES[mi]} ${iso[1]}`;
+  }
+  if (!symbol) return null;
+  const sym = String(symbol).toUpperCase();
   // YY → 4-digit year. NSE / MCX symbols carry the 2-digit form
   // (`26` for 2026); 20xx is the only century in scope here.
   const fullYear = (yy: string) => `20${yy}`;
-
-  // Monthly pattern — `<UNDERLYING><YY><MMM>...`. The regex anchors on
-  // the YY+MMM tuple so it works for any underlying prefix and for both
-  // FUT (CRUDEOIL26JUNFUT) and option (NIFTY26JUN23700PE) suffixes.
-  const monthly =
-    /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/.exec(sym);
-  if (monthly) return `${monthly[1]} ${monthly[2]} ${fullYear(monthly[1])}`;
 
   // Weekly numeric pattern — `<ALPHA><YY><M><DD>...<CE|PE>` where M is
   // a single char: 1-9 for Jan-Sep, then O/N/D for Oct/Nov/Dec. So
@@ -113,6 +111,12 @@ function extractExpiryLabel(symbol: string | null | undefined): string | null {
     if (monthIdx < 0 || monthIdx > 11) return null;
     return `${dd} ${MONTH_NAMES[monthIdx]} ${fullYear(yy)}`;
   }
+
+  // Monthly `<UNDERLYING><YY><MMM>...` — the digits are the YEAR, so the
+  // real day is unknown here: show month + year only.
+  const monthly =
+    /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/.exec(sym);
+  if (monthly) return `${monthly[2]} ${fullYear(monthly[1])}`;
 
   return null;
 }
@@ -2306,7 +2310,7 @@ function ClosedMobileCard({ row: r }: { row: any }) {
     r.trading_symbol && r.trading_symbol !== r.symbol
       ? r.trading_symbol
       : r.exchange;
-  const expiry = extractExpiryLabel(r.symbol);
+  const expiry = extractExpiryLabel(r.symbol, r.expiry);
 
   function timeOnly(v: string | null | undefined): string {
     if (!v) return "—";
@@ -2736,12 +2740,12 @@ function ActiveMobileCard({
     r.trading_symbol && r.trading_symbol !== r.symbol
       ? r.trading_symbol
       : r.exchange;
-  // Expiry derived from the symbol's monthly token (CRUDEOIL26JUNFUT
-  // → "26 JUN"). Renders as a small chip next to the sub-line so the
+  // Contract expiry ("30 NOV 2026", from the API's real `expiry`; see
+  // extractExpiryLabel). Renders as a small chip next to the sub-line so the
   // user can see at a glance how far out the contract is — was
   // missing entirely on the mobile card before, the only way to tell
   // was to mentally parse the symbol.
-  const expiry = extractExpiryLabel(r.symbol);
+  const expiry = extractExpiryLabel(r.symbol, r.expiry);
 
   // Tap-anywhere-on-card → open the slide-up market depth panel for
   // this instrument (client requirement: depth only, not the BUY / SELL
