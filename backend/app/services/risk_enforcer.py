@@ -355,11 +355,59 @@ async def _at_circuit(instrument, ltp: Decimal | None = None) -> bool:
         return False
 
 
+def _sl_trigger_price(
+    is_long: bool, sl: Decimal, last_price: Any, quote: dict | None
+) -> Decimal | None:
+    """The price that hit a STOP-LOSS this tick, or None.
+
+    CHANGED SPECIFICALLY AT THE CLIENT'S REQUEST. The client approved this
+    logic on 2 Dec 2026 with the example below — do not switch it back to the
+    close-side (Ask for a short / Bid for a long) trigger without the client.
+
+        SELL (short) position  fires when  Bid >= SL  or  LTP >= SL
+        BUY  (long)  position  fires when  Ask <= SL  or  LTP <= SL
+
+    Example the client approved:
+
+      1. SELL position (Gold SELL @ 1,25,000, SL @ 1,25,500)
+         - Previous system: triggered when Ask >= 1,25,500 (a short is exited
+           by buying, and a buy happens at the Ask).
+         - Requested rule:  triggers when Bid >= 1,25,500 or LTP >= 1,25,500.
+      2. BUY position (Gold BUY @ 1,25,000, SL @ 1,24,500)
+         - Previous system: triggered when Bid <= 1,24,500 (a long is exited
+           by selling, and a sell happens at the Bid).
+         - Requested rule:  triggers when Ask <= 1,24,500 or LTP <= 1,24,500.
+
+    It used to fire on the CLOSE side (Ask for a short, Bid for a long), so a
+    wide spread alone could set it off while Bid and LTP were still short of
+    the level (Rohan CL23171371, GOLD27FEBFUT 1 Dec 12:06: SL 1,25,801 fired
+    on Ask 1,25,822 with Bid 1,25,787 / LTP 1,25,791). A side the feed does
+    not publish is simply not used; the LTP still counts. Targets are
+    unchanged and keep the close-side mark.
+    """
+    q = quote or {}
+    if is_long:
+        sides = (q.get("ask"), last_price)
+        hit = lambda px: px <= sl  # noqa: E731
+    else:
+        sides = (q.get("bid"), last_price)
+        hit = lambda px: px >= sl  # noqa: E731
+    for raw in sides:
+        try:
+            px = to_decimal(raw) if raw not in (None, "", 0, "0") else None
+        except Exception:  # noqa: BLE001 — an unreadable side is just skipped
+            px = None
+        if px is not None and px > 0 and hit(px):
+            return px
+    return None
+
+
 async def _fire_fill_brackets(
     user: User,
     p: Position,
     ltp_dec: Decimal,
     day_quote: dict,
+    last_price: Any = None,
 ) -> bool:
     """Fire the stop/target belonging to individual FILLS of `p`.
 
@@ -429,14 +477,17 @@ async def _fire_fill_brackets(
 
         hit_reason: str | None = None
         fill_at: Decimal | None = None
+        # Stop: the client's Bid/Ask-or-LTP rule (`_sl_trigger_price`).
+        # Target: the close-side mark, unchanged.
+        sl_px = _sl_trigger_price(is_long, sl, last_price, day_quote) if sl is not None and sl > 0 else None
         if is_long:
-            if sl is not None and sl > 0 and (ltp_dec <= sl or _broke_low(sl)):
-                hit_reason, fill_at = f"bracket_sl_long@{ltp_dec}", sl
+            if sl is not None and sl > 0 and (sl_px is not None or _broke_low(sl)):
+                hit_reason, fill_at = f"bracket_sl_long@{sl_px or ltp_dec}", sl
             elif tp is not None and tp > 0 and (ltp_dec >= tp or _broke_high(tp)):
                 hit_reason, fill_at = f"bracket_tp_long@{ltp_dec}", tp
         else:
-            if sl is not None and sl > 0 and (ltp_dec >= sl or _broke_high(sl)):
-                hit_reason, fill_at = f"bracket_sl_short@{ltp_dec}", sl
+            if sl is not None and sl > 0 and (sl_px is not None or _broke_high(sl)):
+                hit_reason, fill_at = f"bracket_sl_short@{sl_px or ltp_dec}", sl
             elif tp is not None and tp > 0 and (ltp_dec <= tp or _broke_low(tp)):
                 hit_reason, fill_at = f"bracket_tp_short@{ltp_dec}", tp
         if hit_reason is None:
@@ -954,23 +1005,26 @@ async def _enforce_for_user(
         # skipped — the two are kept mutually exclusive at write time, and
         # running both would close the position twice for one move.
         try:
-            if await _fire_fill_brackets(user, p, ltp_dec, _pq):
+            if await _fire_fill_brackets(user, p, ltp_dec, _pq, ltp):
                 continue
         except Exception:  # noqa: BLE001 — never let this stall the sweep
             logger.exception("fill_bracket_pass_failed", extra={"position_id": str(p.id)})
 
         hit_reason: str | None = None
         fill_at: Decimal | None = None
+        # Stop: the client's Bid/Ask-or-LTP rule against the raw last traded
+        # price `ltp` (not the close-side mark in `ltp_dec`). Target: unchanged.
+        sl_px = _sl_trigger_price(p.quantity > 0, sl, ltp, _pq) if sl is not None and sl > 0 else None
         if p.quantity > 0:  # LONG
-            if sl is not None and sl > 0 and (ltp_dec <= sl or _broke_low(sl)):
-                hit_reason = f"bracket_sl_long@{ltp_dec}"
+            if sl is not None and sl > 0 and (sl_px is not None or _broke_low(sl)):
+                hit_reason = f"bracket_sl_long@{sl_px or ltp_dec}"
                 fill_at = sl
             elif tp is not None and tp > 0 and (ltp_dec >= tp or _broke_high(tp)):
                 hit_reason = f"bracket_tp_long@{ltp_dec}"
                 fill_at = tp
         else:  # SHORT
-            if sl is not None and sl > 0 and (ltp_dec >= sl or _broke_high(sl)):
-                hit_reason = f"bracket_sl_short@{ltp_dec}"
+            if sl is not None and sl > 0 and (sl_px is not None or _broke_high(sl)):
+                hit_reason = f"bracket_sl_short@{sl_px or ltp_dec}"
                 fill_at = sl
             elif tp is not None and tp > 0 and (ltp_dec <= tp or _broke_low(tp)):
                 hit_reason = f"bracket_tp_short@{ltp_dec}"
