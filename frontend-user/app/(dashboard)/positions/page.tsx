@@ -497,6 +497,29 @@ export default function PositionsPage() {
     return Number(row?.ltp ?? 0);
   }
 
+  /** The two prices the stop-loss rule watches, for the small line under the
+   *  close-side price: LTP, plus the Bid for a short / the Ask for a long
+   *  (SELL fires on Bid or LTP >= SL, BUY on Ask or LTP <= SL — the client's
+   *  rule, risk_enforcer._sl_trigger_price). The main price stays the close
+   *  side so the P&L matches what an exit would realise; without this line
+   *  a short showed only the Ask, which can sit past the SL while Bid and
+   *  LTP — and so the SL — have not got there. Null while the segment is
+   *  closed (the screen is frozen on the stored price then) or before the
+   *  first tick. */
+  function slWatchFor(row: any, side: "BUY" | "SELL"): SlWatch | null {
+    const seg = row?.segment_type ?? row?.segment;
+    if (!isInstrumentMarketOpen(seg, row?.exchange)) return null;
+    const tick = liveQuotes.get(String(row?.instrument_token ?? row?.token ?? ""));
+    const ltp = Number(tick?.ltp ?? 0);
+    const other = Number((side === "SELL" ? tick?.bid : tick?.ask) ?? 0);
+    if (!(ltp > 0) && !(other > 0)) return null;
+    return {
+      ltp: ltp > 0 ? ltp : null,
+      label: side === "SELL" ? "Bid" : "Ask",
+      other: other > 0 ? other : null,
+    };
+  }
+
   /** Resolve the side ("BUY"/"SELL") of a position row. Looks at the
    * explicit `opened_side` first (survives close), then `action` (active
    * trades), then the signed quantity (legacy positions without
@@ -954,12 +977,20 @@ export default function PositionsPage() {
       header: "Current",
       align: "right",
       render: (r) => (
-        <CurrentPriceCell
-          value={liveLtpFor(r, resolveSide(r))}
-          quote={r.currency_quote}
-          segment={r.segment_type}
-          exchange={r.exchange}
-        />
+        <div className="flex flex-col items-end leading-tight">
+          <CurrentPriceCell
+            value={liveLtpFor(r, resolveSide(r))}
+            quote={r.currency_quote}
+            segment={r.segment_type}
+            exchange={r.exchange}
+          />
+          <SlWatchLine
+            watch={slWatchFor(r, resolveSide(r))}
+            quote={r.currency_quote}
+            segment={r.segment_type}
+            exchange={r.exchange}
+          />
+        </div>
       ),
     },
     {
@@ -1314,12 +1345,20 @@ export default function PositionsPage() {
       header: "Current",
       align: "right",
       render: (r) => (
-        <CurrentPriceCell
-          value={liveLtpFor(r, resolveSide(r))}
-          quote={r.currency_quote}
-          segment={r.segment}
-          exchange={r.exchange}
-        />
+        <div className="flex flex-col items-end leading-tight">
+          <CurrentPriceCell
+            value={liveLtpFor(r, resolveSide(r))}
+            quote={r.currency_quote}
+            segment={r.segment}
+            exchange={r.exchange}
+          />
+          <SlWatchLine
+            watch={slWatchFor(r, resolveSide(r))}
+            quote={r.currency_quote}
+            segment={r.segment}
+            exchange={r.exchange}
+          />
+        </div>
       ),
     },
     {
@@ -1708,6 +1747,7 @@ export default function PositionsPage() {
                   Number(r.margin ?? r.used_margin ?? r.margin_used ?? 0)
                 }
                 liveLtpFor={liveLtpFor}
+                slWatchFor={slWatchFor}
                 onEdit={(row, kind) => setEditing({ row, kind, source: "active" })}
                 onExit={exitActive}
                 onTrade={(tok) => setDepthToken(tok)}
@@ -1732,6 +1772,7 @@ export default function PositionsPage() {
                 rows={filterByAcct(open) as any[]}
                 loading={openLoading && !open}
                 liveLtpFor={liveLtpFor}
+                slWatchFor={slWatchFor}
                 onEdit={(row, kind) => setEditing({ row, kind, source: "position" })}
                 // The mobile card hands back only an id, and it used to go
                 // straight to a full close — which is why the "how much?"
@@ -2208,6 +2249,43 @@ function EditSlTpDialog({
 }
 
 
+/** LTP + the other side the stop-loss rule reads (Bid for a short, Ask for
+ *  a long). See `slWatchFor`. */
+type SlWatch = { ltp: number | null; label: "Bid" | "Ask"; other: number | null };
+
+/** Small grey "LTP 796.45 · Bid 796.40" line under the close-side price. */
+function SlWatchLine({
+  watch,
+  quote,
+  segment,
+  exchange,
+  className,
+}: {
+  watch: SlWatch | null | undefined;
+  quote?: string;
+  segment?: string;
+  exchange?: string;
+  className?: string;
+}) {
+  if (!watch) return null;
+  const parts: string[] = [];
+  if (watch.ltp != null) parts.push(`LTP ${fmtFeedPrice(watch.ltp, quote, segment, exchange)}`);
+  if (watch.other != null) {
+    parts.push(`${watch.label} ${fmtFeedPrice(watch.other, quote, segment, exchange)}`);
+  }
+  return (
+    <span
+      className={cn(
+        "whitespace-nowrap font-tabular text-[10px] tabular-nums text-muted-foreground",
+        className,
+      )}
+      title="The prices your stop-loss watches"
+    >
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
 /** Tick-flashing "Current" price cell — green when the LTP just ticked
  *  up, red when it ticked down, decays back to neutral after ~700 ms.
  *  Identical UX to the trading-terminal positions table. */
@@ -2520,6 +2598,7 @@ function ActiveByWallet({
   pnlFor: (row: any) => number;
   marginFor: (row: any) => number;
   liveLtpFor: (row: any, side?: "BUY" | "SELL") => number;
+  slWatchFor?: (row: any, side: "BUY" | "SELL") => SlWatch | null;
   onEdit: (row: any, kind: "TP" | "SL") => void;
   onExit: (id: string) => void;
   onTrade?: (token: string) => void;
@@ -2594,6 +2673,7 @@ function ActiveMobileList({
   rows,
   loading,
   liveLtpFor,
+  slWatchFor,
   onEdit,
   onExit,
   onTrade,
@@ -2606,6 +2686,7 @@ function ActiveMobileList({
   // Now side-aware — pass "BUY"/"SELL" to get the real close-side
   // price (BID for BUY, ASK for SELL) instead of plain LTP.
   liveLtpFor: (row: any, side?: "BUY" | "SELL") => number;
+  slWatchFor?: (row: any, side: "BUY" | "SELL") => SlWatch | null;
   onEdit: (row: any, kind: "TP" | "SL") => void;
   onExit: (id: string) => void;
   /** "position" → the redesigned Position-tab card (no margin tiles, bold
@@ -2663,6 +2744,7 @@ function ActiveMobileList({
             key={r.id}
             row={r}
             liveLtp={liveLtpFor(r, side)}
+            slWatch={slWatchFor?.(r, side)}
             onEdit={onEdit}
             onExit={onExit}
             onTrade={onTrade}
@@ -2677,6 +2759,7 @@ function ActiveMobileList({
 function ActiveMobileCard({
   row: r,
   liveLtp,
+  slWatch,
   onEdit,
   onExit,
   onTrade,
@@ -2684,6 +2767,7 @@ function ActiveMobileCard({
 }: {
   row: any;
   liveLtp: number;
+  slWatch?: SlWatch | null;
   onEdit: (row: any, kind: "TP" | "SL") => void;
   onExit: (id: string) => void;
   onTrade?: (token: string) => void;
@@ -2837,7 +2921,10 @@ function ActiveMobileCard({
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">LTP</span>
+              {/* The close-side price (Bid for a long, Ask for a short) — it
+                  was labelled "LTP", which it is not; the real LTP is on the
+                  line below. */}
+              <span className="text-xs text-muted-foreground">{side === "BUY" ? "Bid" : "Ask"}</span>
               <span
                 className={cn(
                   "font-tabular text-sm font-bold tabular-nums",
@@ -2847,6 +2934,11 @@ function ActiveMobileCard({
                 {fmtFeedPrice(ltp, r.currency_quote, seg, r.exchange)}
               </span>
             </div>
+            {slWatch && (
+              <div className="flex justify-end">
+                <SlWatchLine watch={slWatch} quote={r.currency_quote} segment={seg} exchange={r.exchange} />
+              </div>
+            )}
           </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2">
@@ -2952,6 +3044,7 @@ function ActiveMobileCard({
               → {fmtFeedPrice(ltp, r.currency_quote, seg, r.exchange)}{" "}
               <span className="uppercase">{side === "BUY" ? "BID" : "ASK"}</span>
             </div>
+            <SlWatchLine watch={slWatch} quote={r.currency_quote} segment={seg} exchange={r.exchange} className="block" />
           </div>
         </div>
 
