@@ -102,17 +102,22 @@ def test_a_backwards_range_is_not_trusted():
 # -- wiring ------------------------------------------------------------
 def test_all_four_legs_check_the_side_they_face():
     src = inspect.getsource(risk_enforcer)
-    assert "ltp_dec <= sl or _broke_low(sl)" in src        # long stop
+    # Stops: the client's Bid/Ask-or-LTP rule (`sl_px`, 2 Dec 2026) still
+    # paired with the side of the day's range each stop faces.
+    assert "sl_px is not None or _broke_low(sl)" in src    # long stop
     assert "ltp_dec >= tp or _broke_high(tp)" in src       # long target
-    assert "ltp_dec >= sl or _broke_high(sl)" in src       # short stop
+    assert "sl_px is not None or _broke_high(sl)" in src   # short stop
     assert "ltp_dec <= tp or _broke_low(tp)" in src        # short target
 
 
 def test_the_ltp_rule_is_kept_alongside():
-    """The range check is an addition. A crossed LTP must still fire even when
-    the extremes say nothing."""
+    """The range check is an addition. A crossed price must still fire even
+    when the extremes say nothing — for a stop that is the client's
+    Bid/Ask-or-LTP rule (2 Dec 2026), for a target the close-side mark."""
     src = inspect.getsource(risk_enforcer)
-    assert "ltp_dec <= sl or" in src and "ltp_dec >= tp or" in src
+    assert "sl_px is not None or _broke_low(sl)" in src
+    assert "sl_px is not None or _broke_high(sl)" in src
+    assert "ltp_dec >= tp or" in src and "ltp_dec <= tp or" in src
 
 
 def test_the_fill_still_books_at_the_users_price():
