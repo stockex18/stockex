@@ -1,4 +1,6 @@
-"""Stop-loss trigger rule approved by the client on 2 Dec 2026.
+"""Stop-loss trigger rule — changed specifically at the client's request; the
+client approved this logic with an example on 2 Dec 2026 (the example is
+quoted in `risk_enforcer._sl_trigger_price`'s docstring).
 
     SELL position: the stop fires when Bid >= SL or LTP >= SL
     BUY  position: the stop fires when Ask <= SL or LTP <= SL

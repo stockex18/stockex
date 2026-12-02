@@ -360,11 +360,23 @@ def _sl_trigger_price(
 ) -> Decimal | None:
     """The price that hit a STOP-LOSS this tick, or None.
 
-    Client rule, approved 2 Dec 2026 — the stop waits for the market itself,
-    not for the spread:
+    CHANGED SPECIFICALLY AT THE CLIENT'S REQUEST. The client approved this
+    logic on 2 Dec 2026 with the example below — do not switch it back to the
+    close-side (Ask for a short / Bid for a long) trigger without the client.
 
         SELL (short) position  fires when  Bid >= SL  or  LTP >= SL
         BUY  (long)  position  fires when  Ask <= SL  or  LTP <= SL
+
+    Example the client approved:
+
+      1. SELL position (Gold SELL @ 1,25,000, SL @ 1,25,500)
+         - Previous system: triggered when Ask >= 1,25,500 (a short is exited
+           by buying, and a buy happens at the Ask).
+         - Requested rule:  triggers when Bid >= 1,25,500 or LTP >= 1,25,500.
+      2. BUY position (Gold BUY @ 1,25,000, SL @ 1,24,500)
+         - Previous system: triggered when Bid <= 1,24,500 (a long is exited
+           by selling, and a sell happens at the Bid).
+         - Requested rule:  triggers when Ask <= 1,24,500 or LTP <= 1,24,500.
 
     It used to fire on the CLOSE side (Ask for a short, Bid for a long), so a
     wide spread alone could set it off while Bid and LTP were still short of
