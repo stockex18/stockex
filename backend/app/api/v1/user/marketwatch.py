@@ -18,6 +18,46 @@ from app.services import instrument_service, market_data_service
 logger = logging.getLogger(__name__)
 
 
+async def _contract_fields(tokens: list[str]) -> dict[str, dict]:
+    """Expiry / strike for watchlist rows, so the panel can print the contract
+    date under the symbol ("04 Dec") — client asked for it like the reference
+    app's MCX Futures tiles. One query per list, not per row — the quotes
+    endpoint polls every 2 s.
+
+    Option rows stored without strike / expiry (mirrored from a bare on-demand
+    subscription) are filled from the Zerodha catalog, same as search —
+    read-only, nothing is written back. Equity / forex / crypto rows come back
+    with expiry None and render the symbol alone.
+    """
+    from app.models.instrument import Instrument
+
+    if not tokens:
+        return {}
+    insts = await Instrument.find({"token": {"$in": list(set(tokens))}}).to_list()
+
+    def _it(i) -> str:
+        v = i.instrument_type
+        return (v.value if hasattr(v, "value") else str(v or "")).upper()
+
+    try:
+        fix = await instrument_service.catalog_option_fields(
+            [i for i in insts if _it(i) in ("CE", "PE") and (i.strike is None or i.expiry is None)]
+        )
+    except Exception:  # noqa: BLE001 — a cold catalog must never break the watchlist
+        fix = {}
+
+    out: dict[str, dict] = {}
+    for i in insts:
+        f = fix.get(i.token) or {}
+        expiry = i.expiry or f.get("expiry")
+        strike = i.strike if i.strike is not None else f.get("strike")
+        out[i.token] = {
+            "expiry": str(expiry)[:10] if expiry else None,
+            "strike": str(strike) if strike else None,
+        }
+    return out
+
+
 async def _notify_marketwatch_changed(
     user_id: PydanticObjectId, action: str, payload: dict | None = None,
 ) -> None:
@@ -177,6 +217,7 @@ async def list_segment_items(segment_name: str, user: CurrentUser):
             if token_segs.get(it.instrument_token, "") not in inactive_segs
         ]
 
+    contract = await _contract_fields([it.instrument_token for it in items])
     return APIResponse(
         data=[
             {
@@ -184,6 +225,7 @@ async def list_segment_items(segment_name: str, user: CurrentUser):
                 "instrument_token": it.instrument_token,
                 "symbol": it.symbol,
                 "exchange": str(it.exchange),
+                **contract.get(it.instrument_token, {}),
             }
             for it in items
         ]
@@ -389,12 +431,14 @@ async def quotes(watchlist_id: str, user: CurrentUser):
     items = [it for it in items if not is_symbol_blocked_for(it.symbol or "", blocked)]
 
     quotes = await market_data_service.get_display_quotes([it.instrument_token for it in items])
+    contract = await _contract_fields([it.instrument_token for it in items])
     return APIResponse(
         data=[
             {
                 "instrument_token": it.instrument_token,
                 "symbol": it.symbol,
                 "exchange": str(it.exchange),
+                **contract.get(it.instrument_token, {}),
                 **q,
             }
             for it, q in zip(items, quotes)

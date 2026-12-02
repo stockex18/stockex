@@ -112,20 +112,19 @@ const WALLET_DEFAULT_BUCKET: Record<string, string> = {
 // — the new single-strip chip selector flattens every bucket into one
 // horizontal scrollable row, so per-group section headings are gone.
 
-const _EXPIRY_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"] as const;
+const _EXPIRY_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-/** Format an expiry date for the side-panel row. Server returns
- *  `YYYY-MM-DD`; the F&O blotter convention is `DD-MMM-YYYY` so traders
- *  can scan a column of expiries fast (e.g. `26-JUN-2026`). Returns "" for
- *  non-F&O rows (no expiry field). */
+/** Format an expiry date for the line under the symbol. Server returns
+ *  `YYYY-MM-DD`; shown as `04 Dec` (same as the mobile list), with the year
+ *  only when the contract expires in a later year (`29 Jan 27`) so near- and
+ *  far-month rows can't be mixed up around New Year. Returns "" for non-F&O
+ *  rows (no expiry field). */
 function formatExpiry(raw: string | null | undefined): string {
   if (!raw) return "";
-  const s = String(raw).slice(0, 10);
-  const [y, m, d] = s.split("-");
-  if (!y || !m || !d) return s;
-  const mi = Number(m) - 1;
-  if (mi < 0 || mi > 11) return s;
-  return `${d}-${_EXPIRY_MONTHS[mi]}-${y}`;
+  const [y, m, d] = String(raw).slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d || m > 12) return "";
+  const day = `${String(d).padStart(2, "0")} ${_EXPIRY_MONTHS[m - 1]}`;
+  return y === new Date().getFullYear() ? day : `${day} ${String(y).slice(2)}`;
 }
 
 /**
@@ -537,7 +536,7 @@ export function InstrumentsPanel({ onClose }: Props) {
           symbol: it.symbol,
           exchange: it.exchange,
           segment: null,
-          expiry: null,
+          expiry: it.expiry ?? null,
           instrument_type: null,
         }),
       );
@@ -805,11 +804,18 @@ export function InstrumentsPanel({ onClose }: Props) {
               // badge) just take the natural 28-px slot.
               className="grid w-full cursor-pointer grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-border/40 px-3 py-2.5 text-left text-xs transition-colors hover:bg-muted/30"
             >
-              {/* Symbol + change% + expiry (left side, stacked) */}
+              {/* Symbol, expiry, change% (left side, stacked) */}
               <div className="flex min-w-0 flex-col items-start leading-tight">
                 <span className="break-all font-semibold text-sm leading-snug">
                   {q.symbol}
                 </span>
+                {/* Contract expiry on its own line under the name — client
+                    asked for it like the reference app's tiles. */}
+                {q.expiry && formatExpiry(q.expiry) && (
+                  <span className="text-[10px] text-muted-foreground">
+                    {formatExpiry(q.expiry)}
+                  </span>
+                )}
                 <div className="mt-0.5 flex items-baseline gap-1.5 text-[10px]">
                   {changePct != null ? (
                     <span
@@ -827,11 +833,6 @@ export function InstrumentsPanel({ onClose }: Props) {
                     </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>
-                  )}
-                  {q.expiry && (
-                    <span className="truncate text-muted-foreground">
-                      Exp: {formatExpiry(q.expiry)}
-                    </span>
                   )}
                 </div>
               </div>
