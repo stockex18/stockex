@@ -5,7 +5,7 @@ import { PledgeButton } from "@/components/trading/PledgeButton";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Pencil, X, Zap } from "lucide-react";
-import { InstrumentAPI, OrderAPI, PositionAPI } from "@/lib/api";
+import { InstrumentAPI, OrderAPI, PositionAPI, resolveActiveTradeId, resolvePositionId } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -653,6 +653,14 @@ export function PositionsTabs({ positions, pendingOrders, history, cancelled, to
                   exchange: t.exchange,
                   // Override the dialog save so it routes to per-trade endpoint
                   __activeTradeId: t.id,
+                  // What resolveActiveTradeId needs if t is still the order
+                  // panel's optimistic placeholder fill.
+                  __activeTrade: {
+                    id: t.id,
+                    instrument_token: t.instrument_token ?? t.token,
+                    action: t.action,
+                    product_type: t.product_type,
+                  },
                 })}
                 onClose={() =>
                   closeActiveTrade(t.id, t.symbol, t.position_id, t.quantity, t.segment, t.exchange)
@@ -1527,9 +1535,13 @@ function EditSlTpDialog({
       // server-side, but keeps the API surface symmetric for future per-leg
       // SL/TP support).
       if (position.__activeTradeId) {
-        await PositionAPI.updateActiveTradeSlTp(position.__activeTradeId, body);
+        await PositionAPI.updateActiveTradeSlTp(
+          await resolveActiveTradeId(position.__activeTrade ?? { id: position.__activeTradeId }),
+          body,
+        );
       } else {
-        await PositionAPI.updateSlTp(position.id, body);
+        // The row may still be the order panel's optimistic placeholder.
+        await PositionAPI.updateSlTp(await resolvePositionId(position), body);
       }
       toast.success("SL / TP updated");
       onSaved();
