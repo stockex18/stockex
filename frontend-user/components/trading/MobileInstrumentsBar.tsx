@@ -534,6 +534,8 @@ export function MobileInstrumentsBar({ activeToken, onSelect, walletKind }: Prop
           exchange: it.exchange,
           segment: null,
           instrument_type: null,
+          expiry: it.expiry ?? null,
+          strike: it.strike ?? null,
         }),
       );
     }
@@ -793,10 +795,17 @@ export function MobileInstrumentsBar({ activeToken, onSelect, walletKind }: Prop
  */
 /** "2026-09-25" -> "25 Sep". The row has very little width and the year is
  *  never the thing that distinguishes two live contracts. */
+const _MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "04 Dec" — the year only when the contract expires in a later year
+ *  ("29 Jan 27"), so near- and far-month rows can't be mixed up around New
+ *  Year. Read from the `YYYY-MM-DD` text, not `new Date()`, so no timezone
+ *  can shift the day. */
 function fmtExpiry(v: string): string {
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+  const [y, m, d] = String(v).slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d || m > 12) return "";
+  const day = `${String(d).padStart(2, "0")} ${_MONTHS_SHORT[m - 1]}`;
+  return y === new Date().getFullYear() ? day : `${day} ${String(y).slice(2)}`;
 }
 
 function SortHeader({
