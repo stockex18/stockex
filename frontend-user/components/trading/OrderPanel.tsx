@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { walletKindForSegment } from "@/lib/wallets";
 import { cn, formatINR } from "@/lib/utils";
 import { playBuyTone, playSellTone } from "@/lib/trade-audio";
+import { usePriceFlash } from "@/lib/usePriceFlash";
 import { isInstrumentMarketOpen, marketLabel } from "@/lib/marketHours";
 
 interface Props {
@@ -500,6 +501,12 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
   // True when we're using the last price because the live bid/ask is gone —
   // drives an informational banner instead of the old "trading disabled".
   const usingLastPrice = (side === "BUY" ? dispAsk : dispBid) <= 0 && lastRef > 0;
+  // LTP for the line under SELL/BUY and the hint beside Take Profit / Stop
+  // Loss (client request): the live last traded price, else the last known
+  // one marked "(last)" — the same fallback the side prices use. Seeing it
+  // while typing a level makes a slip like 27,728 for 25,728 obvious.
+  const ltpIsLast = !(ltp > 0) && lastRef > 0;
+  const ltpFlash = usePriceFlash(ltp > 0 ? ltp : null);
   const sidePriceMissing =
     (side === "BUY" && buyPrice <= 0) || (side === "SELL" && sellPrice <= 0);
 
@@ -1355,6 +1362,19 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
             <span className="font-tabular text-sm font-semibold">{fmtPrice(buyPrice)}</span>
           </button>
         </div>
+        <div className="mt-1 text-center text-[11px] text-muted-foreground">
+          LTP{" "}
+          <span
+            className={cn(
+              "font-tabular font-semibold text-foreground transition-colors",
+              ltpFlash === "up" && "text-buy",
+              ltpFlash === "down" && "text-sell",
+            )}
+          >
+            {fmtPrice(lastRef)}
+          </span>
+          {ltpIsLast && " (last)"}
+        </div>
 
         {/* Notional pill removed — the same number is shown inside the
             Margin breakdown as "Total value". */}
@@ -1486,6 +1506,7 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
             onChange={setTarget}
             step={isUsdQuoted ? 0.5 : 0.05}
             placeholder={tpPlaceholder || "Not set"}
+            ltpHint={lastRef > 0 ? fmtPrice(lastRef) : undefined}
           />
           <PriceStepper
             label="Stop Loss"
@@ -1493,6 +1514,7 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
             onChange={setStopLoss}
             step={isUsdQuoted ? 0.5 : 0.05}
             placeholder={slPlaceholder || "Not set"}
+            ltpHint={lastRef > 0 ? fmtPrice(lastRef) : undefined}
           />
         </div>
 
@@ -1687,12 +1709,15 @@ function PriceStepper({
   onChange,
   step,
   placeholder,
+  ltpHint,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   step: number;
   placeholder?: string;
+  /** Formatted LTP shown beside the label, so the level is typed against it. */
+  ltpHint?: string;
 }) {
   function bump(delta: number) {
     const cur = Number(value || 0);
@@ -1703,7 +1728,17 @@ function PriceStepper({
     <div className="mt-3 space-y-1">
       <div className="flex items-center justify-between">
         <span className="text-xs text-muted-foreground">{label}</span>
-        {!value && <span className="text-[10px] text-muted-foreground">Not set</span>}
+        {(ltpHint || !value) && (
+          <span className="text-[10px] text-muted-foreground">
+            {ltpHint && (
+              <>
+                LTP <span className="font-tabular font-semibold text-foreground">{ltpHint}</span>
+              </>
+            )}
+            {ltpHint && !value && " · "}
+            {!value && "Not set"}
+          </span>
+        )}
       </div>
       <div className="flex h-9 items-stretch overflow-hidden rounded-md border border-border bg-muted/20">
         <input
