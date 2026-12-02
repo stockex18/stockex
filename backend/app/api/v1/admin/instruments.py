@@ -13,6 +13,7 @@ from app.models._base import Exchange, InstrumentType
 from app.models.instrument import Instrument
 from app.schemas.common import APIResponse
 from app.services import instrument_service, market_data_service
+from app.services.netting_service import contract_underlying
 
 router = APIRouter(prefix="/instruments", tags=["admin-instruments"])
 
@@ -354,21 +355,18 @@ _UNDERLYINGS_CACHE: dict[str, tuple[list[str], float]] = {}
 _UNDERLYINGS_TTL = 300.0
 
 
-def _extract_underlying(symbol: str) -> str | None:
+def _extract_underlying(symbol: str, name: str | None = None) -> str | None:
     """Strip the expiry / strike / type suffix from a derivative trading
     symbol and return just the underlying name.
 
-    Rule: take everything before the first digit. Works because every
-    real Indian derivative symbol encodes the expiry (or strike) as a
-    digit chunk right after the underlying (NIFTY26MAYFUT,
-    BANKNIFTY26MAY52500CE, M&M26MAYFUT, GOLD26MAYFUT). Returns None for
-    symbols that don't contain a digit at all — those aren't derivatives.
-    """
-    s = (symbol or "").upper()
-    for i, c in enumerate(s):
-        if c.isdigit():
-            return s[:i] if i > 0 else None
-    return None
+    BUG FIX (2 Dec 2026): this used to take everything before the FIRST
+    digit, which breaks every underlying whose name has digits:
+    SILVER10026DECFUT became SILVER (so "SILVER100" was never offered in the
+    Scripts-tab typeahead), NIFTYNXT50 became NIFTYNXT, SENSEX50 became SENSEX
+    and 3MINDIA was dropped. Now the exchange's own name is used, else the
+    symbol is cut where the expiry starts — the same rule the Scripts rows
+    are matched with (netting_service.contract_underlying)."""
+    return contract_underlying(symbol, name)
 
 
 @router.get("/underlyings", response_model=APIResponse[list[str]])
@@ -415,7 +413,7 @@ async def list_underlyings(
                 continue
             if not ct and it not in ("FUT", "CE", "PE"):
                 continue
-            und = _extract_underlying(row.get("symbol"))
+            und = _extract_underlying(row.get("symbol"), row.get("name"))
             if not und or und in seen:
                 continue
             seen.add(und)

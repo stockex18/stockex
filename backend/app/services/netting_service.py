@@ -1005,12 +1005,16 @@ def _split_pattern(script_symbol: str) -> tuple[str, str] | None:
     return None — caller should treat the script as an exact-match row.
 
     A symbol counts as a pattern when it ends in one of the three
-    derivative suffixes AND contains no digit characters. Real exchange
-    symbols always carry an expiry / strike digit chunk (NIFTY26JANFUT,
-    NIFTY26JAN22500CE), so the digit-free rule cleanly separates the two.
+    derivative suffixes AND carries no expiry. Real exchange symbols always
+    carry one (NIFTY26JANFUT, NIFTY26JAN22500CE), so that separates the two.
+
+    BUG FIX (2 Dec 2026): this used to be "contains no digit", so an
+    underlying whose NAME has digits — SILVER100, NIFTYNXT50, SENSEX50 — could
+    never be a pattern: a SILVER100FUT row was read as one exact contract that
+    does not exist and applied to nothing.
     """
     s = (script_symbol or "").upper()
-    if not s or any(c.isdigit() for c in s):
+    if not s or has_expiry(s):
         return None
     for suf in ("FUT", "CE", "PE"):
         if s.endswith(suf) and len(s) > len(suf):
@@ -1071,7 +1075,9 @@ def _user_row_underlying(segment_name: str | None, symbol: str | None) -> str | 
     sym = (symbol or "").strip().upper()
     if not sym or (segment_name or "") not in _FNO_ROW_SUFFIXES:
         return None
-    if any(c.isdigit() for c in sym):
+    # A contract symbol carries an expiry; an underlying does not, even when
+    # its name has digits (SILVER100, NIFTYNXT50) — see `_split_pattern`.
+    if has_expiry(sym):
         return None
     return sym
 
@@ -1082,6 +1088,29 @@ def _user_row_underlying(segment_name: str | None, symbol: str | None) -> str | 
 _EXPIRY_AFTER_UNDERLYING = re.compile(
     r"\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|[1-9OND]\d{2})"
 )
+
+
+def has_expiry(symbol: str) -> bool:
+    """True when `symbol` carries an expiry anywhere — i.e. it is a contract
+    (NIFTY26DECFUT, SILVER10026DECFUT), not an underlying name or a Scripts
+    pattern (SILVER100, NIFTYNXT50FUT)."""
+    return _EXPIRY_AFTER_UNDERLYING.search((symbol or "").upper()) is not None
+
+
+def contract_underlying(symbol: str, name: str | None = None) -> str | None:
+    """The underlying of a derivative contract symbol, or None.
+
+    Prefers the exchange's own `name` (Zerodha catalogue) when the symbol is
+    that name followed by the expiry — the only reliable source when the name
+    itself has digits (SILVER100, NIFTYNXT50, SENSEX50). Otherwise cuts where
+    the expiry starts, not at the first digit: SILVER10026DECFUT -> SILVER100,
+    where the old first-digit rule gave SILVER and merged it into plain silver."""
+    s = (symbol or "").upper()
+    n = (name or "").strip().upper()
+    if n and s.startswith(n) and _EXPIRY_AFTER_UNDERLYING.match(s, len(n)):
+        return n
+    m = _EXPIRY_AFTER_UNDERLYING.search(s, 1)
+    return s[: m.start()] if m else None
 
 
 def is_contract_of_underlying(contract_sym: str, underlying: str, suffixes: tuple[str, ...]) -> bool:
