@@ -579,6 +579,60 @@ export const PositionAPI = {
     unwrap<any>(api.put(`/user/positions/active-trades/${tradeId}/sl-tp`, body)),
 };
 
+/** The real id of a position row that may still be the order panel's
+ *  optimistic placeholder (`optimistic_<ts>`, shown the instant an order
+ *  fills, before the server row lands).
+ *
+ *  An Edit SL/TP dialog opened on that placeholder kept its fake id, so every
+ *  Save went to `/positions/optimistic_…/sl-tp` and failed "Position not
+ *  found" — 42 of 93 saves on 2 Dec 2026, one client retrying the same dialog
+ *  for two minutes. Look the position up by instrument + product instead,
+ *  retrying briefly while the fill is still being committed. */
+export async function resolvePositionId(row: any): Promise<string> {
+  const id = String(row?.id ?? "");
+  if (!id.startsWith("optimistic_")) return id;
+  const token = String(row?.instrument_token ?? row?.token ?? "");
+  const product = row?.product_type;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 700));
+    const list = await PositionAPI.open();
+    const hit = (list ?? []).find(
+      (p) =>
+        String(p?.instrument_token ?? "") === token &&
+        (!product || p?.product_type === product) &&
+        !String(p?.id ?? "").startsWith("optimistic_"),
+    );
+    if (hit) return String(hit.id);
+  }
+  throw new Error("Your new position is still being confirmed. Please try again in a moment.");
+}
+
+/** Same as `resolvePositionId`, for an Active-trades (per-fill) row: the
+ *  placeholder fill becomes the newest real fill of that instrument, side and
+ *  product — the one this order just created. */
+export async function resolveActiveTradeId(row: any): Promise<string> {
+  const id = String(row?.id ?? "");
+  if (!id.startsWith("optimistic_")) return id;
+  const token = String(row?.instrument_token ?? row?.token ?? "");
+  const action = String(row?.action ?? row?.side ?? "").toUpperCase();
+  const product = row?.product_type;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 700));
+    const list = await PositionAPI.activeTrades();
+    const hit = (list ?? [])
+      .filter(
+        (t) =>
+          String(t?.instrument_token ?? t?.token ?? "") === token &&
+          (!action || String(t?.action ?? "").toUpperCase() === action) &&
+          (!product || t?.product_type === product) &&
+          !String(t?.id ?? "").startsWith("optimistic_"),
+      )
+      .sort((a, b) => String(b?.executed_at ?? "").localeCompare(String(a?.executed_at ?? "")))[0];
+    if (hit) return String(hit.id);
+  }
+  throw new Error("Your new trade is still being confirmed. Please try again in a moment.");
+}
+
 export const DashboardAPI = {
   summary: () => unwrap<any>(api.get("/user/dashboard/summary")),
 };

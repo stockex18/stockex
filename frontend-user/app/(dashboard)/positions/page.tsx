@@ -5,7 +5,7 @@ import { PageTourAuto } from "@/components/tour/PageTourAuto";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronDown, Inbox, Layers, Lock, LogOut, Pencil, Target, X } from "lucide-react";
-import { AccountsAPI, OrderAPI, PositionAPI, WalletAPI } from "@/lib/api";
+import { AccountsAPI, OrderAPI, PositionAPI, WalletAPI, resolveActiveTradeId, resolvePositionId } from "@/lib/api";
 import { walletKindForSegment, WALLET_LABEL, WALLET_ACCENT, SEGMENT_KINDS, type WalletKind } from "@/lib/wallets";
 import { useMarketStream } from "@/lib/useMarketStream";
 import { usePriceFlash } from "@/lib/usePriceFlash";
@@ -2160,9 +2160,11 @@ function EditSlTpDialog({
       // position id on the Position tab — calling the wrong endpoint
       // is what produced the "trade not found" error on mobile before.
       if (source === "active") {
-        await PositionAPI.updateActiveTradeSlTp(row.id, body);
+        // The row may still be the order panel's optimistic placeholder fill.
+        await PositionAPI.updateActiveTradeSlTp(await resolveActiveTradeId(row), body);
       } else {
-        await PositionAPI.updateSlTp(row.id, body);
+        // The row may still be the order panel's optimistic placeholder.
+        await PositionAPI.updateSlTp(await resolvePositionId(row), body);
       }
       toast.success("SL / TP updated");
       onSaved();
