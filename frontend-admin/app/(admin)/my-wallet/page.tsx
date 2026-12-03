@@ -782,12 +782,10 @@ function MemberRow({
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
               <Stat label="Given by you" value={formatINR(given)} />
               <Stat label="Deployed" value={formatINR(deployed)} tone="sell" />
+              {/* Net only — the client asked not to show the Wallet / Security
+                  used split here (3 Dec). */}
               {member.role === "ADMIN" && securityTaken > 0 ? (
-                <>
-                  <Stat label="Net balance" value={formatINR(netBalance)} tone={netBalance >= 0 ? "buy" : "sell"} />
-                  <Stat label="Wallet" value={formatINR(balance)} />
-                  <Stat label="Security used" value={formatINR(-securityTaken)} tone="sell" />
-                </>
+                <Stat label="Net balance" value={formatINR(netBalance)} tone={netBalance >= 0 ? "buy" : "sell"} />
               ) : (
                 <Stat label="Balance" value={formatINR(balance)} tone="buy" />
               )}

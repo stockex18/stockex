@@ -457,16 +457,12 @@ export default function HierarchyPage() {
                       <td className="px-3 py-2 text-right tabular-nums">{isUser ? "" : node.totals.users}</td>
                       <td className="px-3 py-2 text-right tabular-nums">
                         {r ? (
+                          // Net only — the client asked not to show the Wallet /
+                          // Security split under it (3 Dec).
                           node.kind === "ADMIN" && n((r as AdminRow).security_consumed) > 0 ? (
-                            <>
-                              <div className="font-semibold" title="Net = wallet − brokerage taken from the admin's security">
-                                {formatINR(walletTotal(r, includeGames) - n((r as AdminRow).security_consumed))}
-                              </div>
-                              <div className="text-[10px] text-muted-foreground">
-                                Wallet {formatINR(walletTotal(r, includeGames))} · Security{" "}
-                                {formatINR(-n((r as AdminRow).security_consumed))}
-                              </div>
-                            </>
+                            <span className="font-semibold">
+                              {formatINR(walletTotal(r, includeGames) - n((r as AdminRow).security_consumed))}
+                            </span>
                           ) : (
                             formatINR(walletTotal(r, includeGames))
                           )
