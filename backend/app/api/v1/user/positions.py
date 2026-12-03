@@ -1005,7 +1005,11 @@ async def update_sl_tp(position_id: str, payload: dict, user: CurrentUser):
         #    wrong side would be "already hit" and fill at the leg price → fake P&L.
         from app.services import order_validator as _ov
 
-        _bd_msg = _ov.bracket_direction_error(_side, _ref, sl=sl_val, tp=tp_val)
+        # SL may not sit inside the Sell–Buy spread (client, 3 Dec).
+        _bid, _ask = await _ov.live_bid_ask(p.instrument.token)
+        _bd_msg = _ov.bracket_direction_error(
+            _side, _ref, sl=sl_val, tp=tp_val, bid=_bid, ask=_ask
+        )
         if _bd_msg:
             raise HTTPException(status_code=400, detail=_bd_msg)
 
@@ -2109,7 +2113,11 @@ async def update_active_trade_sl_tp(trade_id: str, payload: dict, user: CurrentU
         if _ref <= 0:
             _ref = float(str(p.avg_price or 0))
         _side = str(p.opened_side or "BUY").upper()
-        _bd_msg = _ov.bracket_direction_error(_side, _ref, sl=_sl_in, tp=_tp_in)
+        # SL may not sit inside the Sell–Buy spread (client, 3 Dec).
+        _bid, _ask = await _ov.live_bid_ask(p.instrument.token)
+        _bd_msg = _ov.bracket_direction_error(
+            _side, _ref, sl=_sl_in, tp=_tp_in, bid=_bid, ask=_ask
+        )
         if _bd_msg:
             raise HTTPException(status_code=400, detail=_bd_msg)
 

@@ -768,6 +768,23 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
     if (_slTpRef > 0) {
       const slNum = stopLoss ? Number(stopLoss) : 0;
       const tpNum = target ? Number(target) : 0;
+      // 0. Stop-loss outside the spread (client, 3 Dec): a BUY's SL must be
+      //    below the Sell price, a SELL's above the Buy price — never between
+      //    them. Same rule as the server (order_validator.bracket_direction_error).
+      if (slNum > 0 && side === "BUY" && sellPrice > 0 && slNum >= sellPrice) {
+        toast.error(
+          `Stop Loss 🪙${slNum} must be BELOW the Sell price 🪙${fmtPrice(sellPrice)} for a BUY order — it can't be inside the spread (Sell 🪙${fmtPrice(sellPrice)} – Buy 🪙${fmtPrice(buyPrice)}).`,
+          { duration: 6000 },
+        );
+        return;
+      }
+      if (slNum > 0 && side === "SELL" && buyPrice > 0 && slNum <= buyPrice) {
+        toast.error(
+          `Stop Loss 🪙${slNum} must be ABOVE the Buy price 🪙${fmtPrice(buyPrice)} for a SELL order — it can't be inside the spread (Sell 🪙${fmtPrice(sellPrice)} – Buy 🪙${fmtPrice(buyPrice)}).`,
+          { duration: 6000 },
+        );
+        return;
+      }
       // 1. Directional check
       if (slNum > 0) {
         if (side === "BUY" && slNum >= _slTpRef) {

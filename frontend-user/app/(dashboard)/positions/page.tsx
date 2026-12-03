@@ -1844,6 +1844,11 @@ export default function PositionsPage() {
           editing?.row
         }
         source={editing?.source ?? "active"}
+        liveQuote={
+          editing?.row
+            ? liveQuotes.get(String(editing.row.instrument_token ?? editing.row.token ?? ""))
+            : undefined
+        }
         onClose={() => setEditing(null)}
         onSaved={() => {
           qc.invalidateQueries({ queryKey: ["positions"] });
@@ -2095,6 +2100,7 @@ function EditSlTpDialog({
   kind,
   row,
   source,
+  liveQuote,
   onClose,
   onSaved,
 }: {
@@ -2104,6 +2110,9 @@ function EditSlTpDialog({
   kind: "TP" | "SL";
   row: any;
   source: "position" | "active";
+  /** Live tick for the row's instrument — its bid / ask are the Sell / Buy
+   *  prices the stop-loss has to stay outside of. */
+  liveQuote?: { bid?: number | string | null; ask?: number | string | null };
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -2121,7 +2130,23 @@ function EditSlTpDialog({
   }, [row?.id]);
 
   const ltp = Number(row?.ltp ?? row?.current_price ?? 0);
-  const isLong = Number(row?.quantity ?? row?.qty ?? 0) >= 0;
+  const rawSide = String(row?.action ?? row?.side ?? row?.opened_side ?? "").toUpperCase();
+  const isLong =
+    rawSide === "BUY" || rawSide === "SELL"
+      ? rawSide === "BUY"
+      : Number(row?.quantity ?? row?.qty ?? 0) >= 0;
+
+  // Stop-loss outside the spread (client, 3 Dec): a long's SL must be below
+  // the Sell price (bid), a short's above the Buy price (ask). The server
+  // enforces the same rule; this says so before Save.
+  const liveBid = Number(liveQuote?.bid ?? 0) || 0;
+  const liveAsk = Number(liveQuote?.ask ?? 0) || 0;
+  const slLimit = isLong ? liveBid : liveAsk;
+  const slNum = Number(sl);
+  const slInSpread =
+    slLimit > 0 && Number.isFinite(slNum) && slNum > 0 && (isLong ? slNum >= slLimit : slNum <= slLimit);
+  const spreadText =
+    liveBid > 0 && liveAsk > 0 ? ` (Sell ${liveBid.toFixed(2)} – Buy ${liveAsk.toFixed(2)})` : "";
 
   /** Distance from the live price, so a level can be judged without doing
    *  the arithmetic on a phone. */
@@ -2148,6 +2173,13 @@ function EditSlTpDialog({
     if (tpVal === undefined) return;
     const slVal = parse(sl, "stop loss");
     if (slVal === undefined) return;
+    if (slInSpread) {
+      toast.error(
+        `Stop Loss ${sl} must be ${isLong ? "BELOW the Sell" : "ABOVE the Buy"} price ${slLimit.toFixed(2)} — it can't be inside the spread${spreadText}.`,
+        { duration: 6000 },
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -2236,6 +2268,13 @@ function EditSlTpDialog({
               autoFocus={kind === "SL"}
               className="h-11 text-base"
             />
+            {slLimit > 0 && (
+              <p className={cn("mt-1 text-[11px]", slInSpread ? "text-sell" : "text-muted-foreground")}>
+                {slInSpread
+                  ? `Inside the spread${spreadText} — set it ${isLong ? "below" : "above"} ${slLimit.toFixed(2)}`
+                  : `${isLong ? "Below Sell price" : "Above Buy price"} ${slLimit.toFixed(2)}`}
+              </p>
+            )}
           </div>
 
           <p className="text-[11px] text-muted-foreground">

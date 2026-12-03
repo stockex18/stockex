@@ -422,8 +422,14 @@ async def place_order(
                     _bd_ref = await _bd_ltp(instrument.token)
                 except Exception:  # noqa: BLE001
                     _bd_ref = None
+            # SL may not sit inside the Sell–Buy spread (client, 3 Dec).
+            _bd_bid, _bd_ask = (
+                await order_validator.live_bid_ask(instrument.token)
+                if bracket_sl is not None
+                else (None, None)
+            )
             _bd_msg = order_validator.bracket_direction_error(
-                action, _bd_ref, sl=bracket_sl, tp=bracket_tp
+                action, _bd_ref, sl=bracket_sl, tp=bracket_tp, bid=_bd_bid, ask=_bd_ask
             )
             if _bd_msg:
                 raise OrderRejectedError(_bd_msg, code="BRACKET_WRONG_SIDE")

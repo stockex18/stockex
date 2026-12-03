@@ -459,8 +459,27 @@ def _money_to_float(v: Any) -> float:
             return 0.0
 
 
+async def live_bid_ask(token: Any) -> tuple[float | None, float | None]:
+    """(bid, ask) from the live quote, each None when the feed has no such side
+    (or the quote can't be read). Never raises — a missing quote must not
+    block an SL edit; `bracket_direction_error` then falls back to the LTP."""
+    try:
+        q = await market_data_service.get_quote(str(token))
+    except Exception:  # noqa: BLE001
+        return None, None
+    bid = _money_to_float((q or {}).get("bid"))
+    ask = _money_to_float((q or {}).get("ask"))
+    return (bid if bid > 0 else None), (ask if ask > 0 else None)
+
+
 def bracket_direction_error(
-    action: Any, ref_price: Any, sl: Any = None, tp: Any = None
+    action: Any,
+    ref_price: Any,
+    sl: Any = None,
+    tp: Any = None,
+    *,
+    bid: Any = None,
+    ask: Any = None,
 ) -> str | None:
     """User-facing message when an SL/TP leg is on the WRONG side of ref_price,
     else None.
@@ -474,13 +493,39 @@ def bracket_direction_error(
     never block a trade just because the mark is momentarily unavailable).
       • BUY / long : SL must be < ref, TP must be > ref
       • SELL / short: SL must be > ref, TP must be < ref
+
+    STOP-LOSS OUTSIDE THE SPREAD — added at the client's request (3 Dec 2026):
+    a stop-loss may not be placed between the Sell price (Bid) and the Buy
+    price (Ask). With Sell 25 / Buy 35:
+      • BUY / long : SL must be BELOW the Bid  (SL 28 refused, SL 24 allowed)
+      • SELL / short: SL must be ABOVE the Ask  (SL 32 refused, SL 36 allowed)
+    A side the feed does not publish (bid / ask None or <= 0) is skipped and
+    the LTP rule above still applies. Only where an SL may be PLACED changes —
+    when it fires is `risk_enforcer._sl_trigger_price` (2 Dec rule), untouched.
+    Targets are unchanged.
     """
-    ref = _money_to_float(ref_price)
-    if ref <= 0:
-        return None
     side = str(getattr(action, "value", action) or "").upper()
     is_long = side in ("BUY", "LONG")
     sl_f = _money_to_float(sl) if sl not in (None, "", 0, "0") else None
+    bid_f = _money_to_float(bid) if bid not in (None, "", 0, "0") else 0.0
+    ask_f = _money_to_float(ask) if ask not in (None, "", 0, "0") else 0.0
+    if sl_f is not None:
+        spread = (
+            f" (Sell 🪙{bid_f:.2f} – Buy 🪙{ask_f:.2f})" if bid_f > 0 and ask_f > 0 else ""
+        )
+        if is_long and bid_f > 0 and sl_f >= bid_f:
+            return (
+                f"Stop Loss 🪙{sl_f:g} must be BELOW the Sell price 🪙{bid_f:.2f} for a "
+                f"BUY position — it can't be inside the spread{spread}."
+            )
+        if not is_long and ask_f > 0 and sl_f <= ask_f:
+            return (
+                f"Stop Loss 🪙{sl_f:g} must be ABOVE the Buy price 🪙{ask_f:.2f} for a "
+                f"SELL position — it can't be inside the spread{spread}."
+            )
+    ref = _money_to_float(ref_price)
+    if ref <= 0:
+        return None
     tp_f = _money_to_float(tp) if tp not in (None, "", 0, "0") else None
     if is_long:
         if sl_f is not None and sl_f >= ref:
