@@ -770,6 +770,24 @@ async def utilisation(admin_id) -> dict:
     }
 
 
+async def consumed_for_display(admin_id) -> Decimal:
+    """What the super admin has taken from this admin's security money
+    (brokerage share, P&L share, games), for the admin's NET balance =
+    wallet − this. It never passes through the wallet, so the wallet alone
+    overstates an admin's result.
+
+    One figure for every screen that shows an admin's balance — their own
+    My Wallet, the super admin's "Fund my members" and the Hierarchy page —
+    so they cannot disagree (JKM, 3 Dec: 13,095.91 on his page vs 85,880.50
+    on the super admin's). Display only; a failure reads as 0 so a display
+    figure never breaks the page."""
+    try:
+        return to_decimal((await utilisation(admin_id))["consumed"])
+    except Exception:  # noqa: BLE001
+        logger.debug("security_consumed_display_failed", exc_info=True)
+        return ZERO
+
+
 async def is_blocked(admin_id) -> dict | None:
     """The utilisation reading when the admin's book is closed, else None.
     Cached briefly — this is asked on every order and every bet."""

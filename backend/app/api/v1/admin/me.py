@@ -26,7 +26,7 @@ from app.models.transaction import TransactionType, WalletTransaction
 from app.models.user import User, UserRole
 from app.models.wallet import Wallet
 from app.schemas.common import APIResponse
-from app.services import wallet_service
+from app.services import admin_security_service, wallet_service
 from app.services.audit_service import log_event
 from app.services.games import wallet_service as games_wallet_service
 from app.utils.decimal_utils import ZERO, to_decimal
@@ -204,12 +204,7 @@ async def my_wallet(admin: CurrentAdmin):
     # Display only — the money stays where it is (operator, 23 Nov).
     consumed = ZERO
     if admin.role == UserRole.ADMIN:
-        try:
-            from app.services import admin_security_service
-
-            consumed = to_decimal((await admin_security_service.utilisation(admin.id))["consumed"])
-        except Exception:  # noqa: BLE001 — a display figure must not break the wallet
-            consumed = ZERO
+        consumed = await admin_security_service.consumed_for_display(admin.id)
 
     return APIResponse(
         data={
@@ -614,12 +609,21 @@ async def my_members(admin: CurrentAdmin, q: str | None = Query(None)):
             wallets[str(w.user_id)] = w
     agg = await _fund_aggregates(ids)
 
+    # An admin member's NET balance (wallet − what the super admin took from
+    # their security) — the same figure their own My Wallet shows. The raw
+    # `available_balance` stays: paying / deducting coins works on the wallet.
+    consumed_by_admin: dict[str, Decimal] = {}
+    for m in members:
+        if m.role == UserRole.ADMIN:
+            consumed_by_admin[str(m.id)] = await admin_security_service.consumed_for_display(m.id)
+
     out: list[dict] = []
     for m in members:
         w = wallets.get(str(m.id))
         bal = to_decimal(w.available_balance) if w else ZERO
         held = to_decimal(w.temporary_balance) if w else ZERO
         s = _fund_summary(agg.get(str(m.id), {}), bal, held)
+        consumed = consumed_by_admin.get(str(m.id), ZERO)
         out.append(
             {
                 "id": str(m.id),
@@ -627,6 +631,8 @@ async def my_members(admin: CurrentAdmin, q: str | None = Query(None)):
                 "full_name": m.full_name,
                 "role": m.role.value if hasattr(m.role, "value") else str(m.role),
                 "available_balance": _f(bal),
+                "security_consumed": _f(consumed),
+                "net_balance": _f(bal - consumed),
                 "temporary_balance": _f(held),
                 # Compact fund-usage summary (full breakdown via /members/{id}/fund-detail).
                 "given_by_parent": s["given_by_parent"],   # total the parent/SA gave them
