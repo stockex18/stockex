@@ -459,6 +459,13 @@ def _money_to_float(v: Any) -> float:
             return 0.0
 
 
+def _spread_px(v: float) -> str:
+    """A Sell / Buy price for the SL-vs-spread message. Two decimals as usual,
+    but a price under 1 keeps five significant digits — at two decimals
+    DOGE's Sell 0.05448 / Buy 0.05449 both read 0.05."""
+    return f"{v:.5g}" if 0 < v < 1 else f"{v:.2f}"
+
+
 async def live_bid_ask(token: Any) -> tuple[float | None, float | None]:
     """(bid, ask) from the live quote, each None when the feed has no such side
     (or the quote can't be read). Never raises — a missing quote must not
@@ -510,18 +517,20 @@ def bracket_direction_error(
     bid_f = _money_to_float(bid) if bid not in (None, "", 0, "0") else 0.0
     ask_f = _money_to_float(ask) if ask not in (None, "", 0, "0") else 0.0
     if sl_f is not None:
-        spread = (
-            f" (Sell 🪙{bid_f:.2f} – Buy 🪙{ask_f:.2f})" if bid_f > 0 and ask_f > 0 else ""
-        )
+        both = bid_f > 0 and ask_f > 0
+        spread = f" (Sell 🪙{_spread_px(bid_f)} – Buy 🪙{_spread_px(ask_f)})" if both else ""
         if is_long and bid_f > 0 and sl_f >= bid_f:
+            # Past the Buy price too → the SL is above the whole market, not in the gap.
+            where = "it's above the market" if both and sl_f > ask_f else "it can't be inside the spread"
             return (
-                f"Stop Loss 🪙{sl_f:g} must be BELOW the Sell price 🪙{bid_f:.2f} for a "
-                f"BUY position — it can't be inside the spread{spread}."
+                f"Stop Loss 🪙{sl_f:g} must be BELOW the Sell price 🪙{_spread_px(bid_f)} for a "
+                f"BUY position — {where}{spread}."
             )
         if not is_long and ask_f > 0 and sl_f <= ask_f:
+            where = "it's below the market" if both and sl_f < bid_f else "it can't be inside the spread"
             return (
-                f"Stop Loss 🪙{sl_f:g} must be ABOVE the Buy price 🪙{ask_f:.2f} for a "
-                f"SELL position — it can't be inside the spread{spread}."
+                f"Stop Loss 🪙{sl_f:g} must be ABOVE the Buy price 🪙{_spread_px(ask_f)} for a "
+                f"SELL position — {where}{spread}."
             )
     ref = _money_to_float(ref_price)
     if ref <= 0:

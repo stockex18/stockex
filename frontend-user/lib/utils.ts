@@ -88,6 +88,25 @@ export function formatPrice(
   }).format(n);
 }
 
+/** A Sell / Buy price in a stop-loss-vs-spread message: the contract's usual
+ *  format, but a price under 1 keeps five significant digits — at two
+ *  decimals DOGE's Sell 0.05448 / Buy 0.05449 both read 0.05. */
+export function formatSpreadPrice(
+  value: number,
+  segment?: string | null,
+  exchange?: string | null,
+): string {
+  return value > 0 && value < 1 ? String(Number(value.toPrecision(5))) : formatPrice(value, segment, exchange);
+}
+
+/** Where a stop-loss the spread rule refuses actually sits: between Sell and
+ *  Buy ("inside"), or past both ("beyond" — above the market for a long,
+ *  below it for a short). Needs both sides; otherwise "inside". */
+export function slSpreadPlace(isLong: boolean, sl: number, bid: number, ask: number): "inside" | "beyond" {
+  if (!(bid > 0 && ask > 0)) return "inside";
+  return (isLong ? sl > ask : sl < bid) ? "beyond" : "inside";
+}
+
 /** Parse a backend datetime string. If no timezone is present, treat it as UTC.
  * Backend stores UTC but historically serialised as `2026-05-09T09:41:18` with
  * no offset, which JS otherwise interprets as the browser's local timezone. */

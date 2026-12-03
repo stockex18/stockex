@@ -105,3 +105,35 @@ def test_ltp_rule_still_applies_outside_the_spread():
     # Bid above the LTP (stale last trade): SL 26 is below the bid but not
     # below the LTP 24 → still refused by the old rule.
     assert bracket_direction_error("BUY", 24, sl=26, bid=27, ask=35) is not None
+
+
+def test_small_prices_keep_their_digits():
+    # DOGE-like prices: two decimals would print Sell 0.05 / Buy 0.05.
+    msg = bracket_direction_error("SELL", 0.05448, sl=0.054485, bid=0.05448, ask=0.05449)
+    assert "0.05448" in msg and "0.05449" in msg
+    assert "0.05 " not in msg and "0.05)" not in msg
+    # Normal prices keep two decimals.
+    msg = bracket_direction_error("BUY", 30, sl=28, bid=25, ask=35)
+    assert "25.00" in msg and "35.00" in msg
+
+
+@pytest.mark.parametrize(
+    "side, sl, where",
+    [
+        ("BUY", 28, "inside the spread"),  # between Sell and Buy
+        ("BUY", 35, "inside the spread"),  # on the Buy price
+        ("BUY", 40, "above the market"),  # past the Buy price
+        ("SELL", 32, "inside the spread"),
+        ("SELL", 25, "inside the spread"),  # on the Sell price
+        ("SELL", 20, "below the market"),  # past the Sell price
+    ],
+)
+def test_wording_says_where_the_sl_is(side, sl, where):
+    msg = bracket_direction_error(side, LTP, sl=sl, bid=BID, ask=ASK)
+    assert where in msg, msg
+
+
+def test_wording_without_the_other_side():
+    # Only the side that matters is known → no spread text, plain wording.
+    msg = bracket_direction_error("BUY", LTP, sl=40, bid=BID)
+    assert "inside the spread" in msg and "Buy" not in msg.split("—")[1]
