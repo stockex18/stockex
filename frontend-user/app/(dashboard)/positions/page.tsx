@@ -2179,8 +2179,15 @@ function EditSlTpDialog({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-sm">
         <DialogHeader>
-          <DialogTitle className="text-base">
-            SL / TP — {row?.symbol ?? ""}
+          <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
+            <span>SL / TP — {row?.symbol ?? ""}</span>
+            {/* Contract expiry next to the name — client asked for it here,
+                same chip as the position card (3 Dec). */}
+            {extractExpiryLabel(row?.symbol, row?.expiry) ? (
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                Exp {extractExpiryLabel(row?.symbol, row?.expiry)}
+              </span>
+            ) : null}
           </DialogTitle>
         </DialogHeader>
 
