@@ -26,7 +26,7 @@ import { DataTable, type Column } from "@/components/common/DataTable";
 
 import { StatusPill } from "@/components/common/StatusPill";
 import { PositionDepthSheet } from "@/components/trading/DepthWindow";
-import { cn, formatINR, formatIST, formatPrice, pnlColor } from "@/lib/utils";
+import { cn, formatINR, formatIST, formatPrice, formatSpreadPrice, pnlColor, slSpreadPlace } from "@/lib/utils";
 import { productLabel } from "@/lib/product";
 import { PledgeButton } from "@/components/trading/PledgeButton";
 
@@ -2145,8 +2145,14 @@ function EditSlTpDialog({
   const slNum = Number(sl);
   const slInSpread =
     slLimit > 0 && Number.isFinite(slNum) && slNum > 0 && (isLong ? slNum >= slLimit : slNum <= slLimit);
-  const spreadText =
-    liveBid > 0 && liveAsk > 0 ? ` (Sell ${liveBid.toFixed(2)} – Buy ${liveAsk.toFixed(2)})` : "";
+  const seg = row?.segment_type ?? row?.segment;
+  const fmtQ = (v: number) => formatSpreadPrice(v, seg, row?.exchange);
+  const spreadText = liveBid > 0 && liveAsk > 0 ? ` (Sell ${fmtQ(liveBid)} – Buy ${fmtQ(liveAsk)})` : "";
+  const beyond = slInSpread && slSpreadPlace(isLong, slNum, liveBid, liveAsk) === "beyond";
+  const whereShort = beyond ? (isLong ? "Above the market" : "Below the market") : "Inside the spread";
+  const whereLong = beyond
+    ? `it's ${isLong ? "above" : "below"} the market`
+    : "it can't be inside the spread";
 
   /** Distance from the live price, so a level can be judged without doing
    *  the arithmetic on a phone. */
@@ -2175,7 +2181,7 @@ function EditSlTpDialog({
     if (slVal === undefined) return;
     if (slInSpread) {
       toast.error(
-        `Stop Loss ${sl} must be ${isLong ? "BELOW the Sell" : "ABOVE the Buy"} price ${slLimit.toFixed(2)} — it can't be inside the spread${spreadText}.`,
+        `Stop Loss ${sl} must be ${isLong ? "BELOW the Sell" : "ABOVE the Buy"} price ${fmtQ(slLimit)} — ${whereLong}${spreadText}.`,
         { duration: 6000 },
       );
       return;
@@ -2271,8 +2277,8 @@ function EditSlTpDialog({
             {slLimit > 0 && (
               <p className={cn("mt-1 text-[11px]", slInSpread ? "text-sell" : "text-muted-foreground")}>
                 {slInSpread
-                  ? `Inside the spread${spreadText} — set it ${isLong ? "below" : "above"} ${slLimit.toFixed(2)}`
-                  : `${isLong ? "Below Sell price" : "Above Buy price"} ${slLimit.toFixed(2)}`}
+                  ? `${whereShort}${spreadText} — set it ${isLong ? "below" : "above"} ${fmtQ(slLimit)}`
+                  : `${isLong ? "Below Sell price" : "Above Buy price"} ${fmtQ(slLimit)}`}
               </p>
             )}
           </div>

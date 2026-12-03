@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AccountsAPI, OrderAPI, PositionAPI, SegmentSettingsAPI, WalletAPI } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { walletKindForSegment } from "@/lib/wallets";
-import { cn, formatINR } from "@/lib/utils";
+import { cn, formatINR, formatSpreadPrice, slSpreadPlace } from "@/lib/utils";
 import { playBuyTone, playSellTone } from "@/lib/trade-audio";
 import { usePriceFlash } from "@/lib/usePriceFlash";
 import { isInstrumentMarketOpen, marketLabel } from "@/lib/marketHours";
@@ -771,16 +771,26 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
       // 0. Stop-loss outside the spread (client, 3 Dec): a BUY's SL must be
       //    below the Sell price, a SELL's above the Buy price — never between
       //    them. Same rule as the server (order_validator.bracket_direction_error).
+      const sp = (v: number) => (v > 0 && v < 1 ? formatSpreadPrice(v) : fmtPrice(v));
+      const spreadTxt = `(Sell 🪙${sp(sellPrice)} – Buy 🪙${sp(buyPrice)})`;
       if (slNum > 0 && side === "BUY" && sellPrice > 0 && slNum >= sellPrice) {
+        const where =
+          slSpreadPlace(true, slNum, sellPrice, buyPrice) === "beyond"
+            ? "it's above the market"
+            : "it can't be inside the spread";
         toast.error(
-          `Stop Loss 🪙${slNum} must be BELOW the Sell price 🪙${fmtPrice(sellPrice)} for a BUY order — it can't be inside the spread (Sell 🪙${fmtPrice(sellPrice)} – Buy 🪙${fmtPrice(buyPrice)}).`,
+          `Stop Loss 🪙${slNum} must be BELOW the Sell price 🪙${sp(sellPrice)} for a BUY order — ${where} ${spreadTxt}.`,
           { duration: 6000 },
         );
         return;
       }
       if (slNum > 0 && side === "SELL" && buyPrice > 0 && slNum <= buyPrice) {
+        const where =
+          slSpreadPlace(false, slNum, sellPrice, buyPrice) === "beyond"
+            ? "it's below the market"
+            : "it can't be inside the spread";
         toast.error(
-          `Stop Loss 🪙${slNum} must be ABOVE the Buy price 🪙${fmtPrice(buyPrice)} for a SELL order — it can't be inside the spread (Sell 🪙${fmtPrice(sellPrice)} – Buy 🪙${fmtPrice(buyPrice)}).`,
+          `Stop Loss 🪙${slNum} must be ABOVE the Buy price 🪙${sp(buyPrice)} for a SELL order — ${where} ${spreadTxt}.`,
           { duration: 6000 },
         );
         return;

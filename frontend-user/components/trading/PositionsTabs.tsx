@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { cn, exactTimestamp, formatINR, formatPrice, isUsdSegment, pnlColor } from "@/lib/utils";
+import { cn, exactTimestamp, formatINR, formatPrice, formatSpreadPrice, isUsdSegment, pnlColor, slSpreadPlace } from "@/lib/utils";
 import { productShort } from "@/lib/product";
 import { walletKindForSegment } from "@/lib/wallets";
 import { isInstrumentMarketOpen, marketLabel } from "@/lib/marketHours";
@@ -1537,8 +1537,13 @@ function EditSlTpDialog({
   const slNum = Number(sl);
   const slInSpread =
     slLimit > 0 && Number.isFinite(slNum) && slNum > 0 && (isLong ? slNum >= slLimit : slNum <= slLimit);
-  const fmtQ = (v: number) => formatPrice(v, position?.segment_type, position?.exchange);
+  const fmtQ = (v: number) => formatSpreadPrice(v, position?.segment_type, position?.exchange);
   const spreadText = liveBid > 0 && liveAsk > 0 ? ` (Sell ${fmtQ(liveBid)} – Buy ${fmtQ(liveAsk)})` : "";
+  const beyond = slInSpread && slSpreadPlace(isLong, slNum, liveBid, liveAsk) === "beyond";
+  const whereShort = beyond ? (isLong ? "Above the market" : "Below the market") : "Inside the spread";
+  const whereLong = beyond
+    ? `it's ${isLong ? "above" : "below"} the market`
+    : "it can't be inside the spread";
 
   /** How far a typed level sits from `base` (default: the mark), so it can be
    *  judged without doing the arithmetic. Empty until something valid is typed. */
@@ -1554,7 +1559,7 @@ function EditSlTpDialog({
     if (!position) return;
     if (slInSpread) {
       toast.error(
-        `Stop Loss ${sl} must be ${isLong ? "BELOW the Sell" : "ABOVE the Buy"} price ${fmtQ(slLimit)} — it can't be inside the spread${spreadText}.`,
+        `Stop Loss ${sl} must be ${isLong ? "BELOW the Sell" : "ABOVE the Buy"} price ${fmtQ(slLimit)} — ${whereLong}${spreadText}.`,
         { duration: 6000 },
       );
       return;
@@ -1631,7 +1636,7 @@ function EditSlTpDialog({
             {slLimit > 0 ? (
               <p className={cn("text-[11px]", slInSpread ? "text-sell" : "text-muted-foreground")}>
                 {slInSpread
-                  ? `Inside the spread${spreadText} — set it ${isLong ? "below" : "above"} ${fmtQ(slLimit)}`
+                  ? `${whereShort}${spreadText} — set it ${isLong ? "below" : "above"} ${fmtQ(slLimit)}`
                   : `${isLong ? "Below Sell price" : "Above Buy price"} ${fmtQ(slLimit)}${away(sl, slLimit)}`}
               </p>
             ) : (
