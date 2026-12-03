@@ -802,6 +802,18 @@ export function PositionsTabs({ positions, pendingOrders, history, cancelled, to
 
       <EditSlTpDialog
         position={editing}
+        liveQuote={
+          editing
+            ? liveQuotes.get(
+                String(
+                  editing.instrument_token ??
+                    editing.token ??
+                    editing.__activeTrade?.instrument_token ??
+                    "",
+                ),
+              )
+            : undefined
+        }
         onClose={() => setEditing(null)}
         onSaved={() => qc.invalidateQueries({ queryKey: ["positions"] })}
       />
@@ -1481,10 +1493,14 @@ function EditPendingOrderDialog({
 
 function EditSlTpDialog({
   position,
+  liveQuote,
   onClose,
   onSaved,
 }: {
   position: any | null;
+  /** Live tick for the position's instrument — its bid / ask are the Sell /
+   *  Buy prices the stop-loss has to stay outside of. */
+  liveQuote?: { bid?: number | string | null; ask?: number | string | null };
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -1511,18 +1527,38 @@ function EditSlTpDialog({
   const mark = Number(position?.ltp ?? 0);
   const isLong = Number(position?.quantity ?? 0) >= 0;
 
-  /** How far a typed level sits from that mark, so it can be judged without
-   *  doing the arithmetic. Empty until something valid is typed. */
-  function away(v: string): string {
+  // Stop-loss outside the spread (client, 3 Dec): a long's SL must be below
+  // the Sell price (bid), a short's above the Buy price (ask). The server
+  // enforces the same rule; this just says so before Save. No live side →
+  // the old mark-based hint, as before.
+  const liveBid = Number(liveQuote?.bid ?? 0) || 0;
+  const liveAsk = Number(liveQuote?.ask ?? 0) || 0;
+  const slLimit = isLong ? liveBid : liveAsk;
+  const slNum = Number(sl);
+  const slInSpread =
+    slLimit > 0 && Number.isFinite(slNum) && slNum > 0 && (isLong ? slNum >= slLimit : slNum <= slLimit);
+  const fmtQ = (v: number) => formatPrice(v, position?.segment_type, position?.exchange);
+  const spreadText = liveBid > 0 && liveAsk > 0 ? ` (Sell ${fmtQ(liveBid)} – Buy ${fmtQ(liveAsk)})` : "";
+
+  /** How far a typed level sits from `base` (default: the mark), so it can be
+   *  judged without doing the arithmetic. Empty until something valid is typed. */
+  function away(v: string, base: number = mark): string {
     const n = Number(v);
-    if (!Number.isFinite(n) || n <= 0 || !(mark > 0)) return "";
-    const d = n - mark;
-    const pct = (d / mark) * 100;
+    if (!Number.isFinite(n) || n <= 0 || !(base > 0)) return "";
+    const d = n - base;
+    const pct = (d / base) * 100;
     return ` · ${d >= 0 ? "+" : ""}${d.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
   }
 
   async function save() {
     if (!position) return;
+    if (slInSpread) {
+      toast.error(
+        `Stop Loss ${sl} must be ${isLong ? "BELOW the Sell" : "ABOVE the Buy"} price ${fmtQ(slLimit)} — it can't be inside the spread${spreadText}.`,
+        { duration: 6000 },
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -1592,12 +1628,20 @@ function EditSlTpDialog({
                 isLong ? "Below the current price" : "Above the current price"
               }
             />
-            {mark > 0 && (
-              <p className="text-[11px] text-muted-foreground">
-                {isLong ? "Below" : "Above"}{" "}
-                {formatPrice(mark, position?.segment_type, position?.exchange)}
-                {away(sl)}
+            {slLimit > 0 ? (
+              <p className={cn("text-[11px]", slInSpread ? "text-sell" : "text-muted-foreground")}>
+                {slInSpread
+                  ? `Inside the spread${spreadText} — set it ${isLong ? "below" : "above"} ${fmtQ(slLimit)}`
+                  : `${isLong ? "Below Sell price" : "Above Buy price"} ${fmtQ(slLimit)}${away(sl, slLimit)}`}
               </p>
+            ) : (
+              mark > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                  {isLong ? "Below" : "Above"}{" "}
+                  {formatPrice(mark, position?.segment_type, position?.exchange)}
+                  {away(sl)}
+                </p>
+              )
             )}
           </div>
           <div className="space-y-1.5">
