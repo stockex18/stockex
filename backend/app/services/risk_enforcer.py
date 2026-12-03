@@ -28,6 +28,7 @@ from typing import Any
 
 from bson import Decimal128
 
+from app.core.config import settings
 from app.models._base import OrderAction, OrderType
 from app.models.position import Position, PositionStatus
 from app.models.user import User
@@ -1560,14 +1561,12 @@ async def _enforce_one_user_safe(
         return False
 
 
-# Demo positions are fake money, so they don't need 0.5s real-time risk
-# enforcement — a ~2.5s stop-out / SL-TP latency is invisible in practice.
-# They were ~60% of the open book (114 of 187 on prod), so risk-checking
-# them only every Nth tick — while real-money positions run EVERY tick —
-# roughly halves the average per-tick sweep cost and leaves the event loop
-# free for HTTP / WS on the 4-of-5 "light" ticks. Real positions are NEVER
-# deferred. At the 0.5s loop interval, N=5 ⇒ demo checked ~every 2.5s.
-DEMO_SWEEP_EVERY_N = 5
+# Demo positions can be risk-checked only every Nth tick (settings.
+# RISK_DEMO_EVERY_N) to cut sweep cost — they were ~60% of the open book
+# (114 of 187 on prod). Real positions are NEVER deferred. It used to be a
+# fixed 5: at RISK_TICK_SEC=1.0 that left a demo SL up to 5 s late, which
+# clients noticed (3-4 s), so the default is now 1 = every tick.
+DEMO_SWEEP_EVERY_N = max(1, int(settings.RISK_DEMO_EVERY_N))
 _sweep_tick = 0
 
 
@@ -1638,14 +1637,12 @@ async def enforce_once(shard_id: int = 0, num_shards: int = 1) -> int:
     if not all_open:
         return 0
 
-    # Slow-lane the demo book: on 4 of every 5 ticks, drop demo positions so
-    # only real-money positions are risk-enforced. Demo still gets stop-out /
-    # SL-TP, just every ~2.5s instead of 0.5s — fine for fake money, and it
-    # cuts the per-tick CPU that was starving the event loop (spikes + feed
-    # reconnects). Real positions are processed on EVERY tick.
+    # Optional demo slow-lane: with RISK_DEMO_EVERY_N > 1, demo positions are
+    # dropped on all but every Nth tick (cuts per-tick CPU if the loop
+    # overruns). Default 1 = no slow-lane. Real positions run EVERY tick.
     global _sweep_tick
     _sweep_tick += 1
-    if _sweep_tick % DEMO_SWEEP_EVERY_N != 0:
+    if DEMO_SWEEP_EVERY_N > 1 and _sweep_tick % DEMO_SWEEP_EVERY_N != 0:
         all_open = [p for p in all_open if not p.is_demo]
         if not all_open:
             return 0
