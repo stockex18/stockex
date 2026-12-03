@@ -143,8 +143,13 @@ export function UserWsBridge() {
         }
         switch (msg?.type) {
           case "position_update":
+            // Sent on every fill (order, SL / TP, stop-out, admin) once it is
+            // saved, so refetching here can't drop an optimistic row early.
             qc.invalidateQueries({ queryKey: ["positions"] });
             qc.invalidateQueries({ queryKey: ["positions", "open"] });
+            // The terminal's Active-trades tab and wallet strip use these keys.
+            qc.invalidateQueries({ queryKey: ["active-trades"] });
+            qc.invalidateQueries({ queryKey: ["accounts"] });
             qc.invalidateQueries({ queryKey: ["wallet"] });
             break;
           case "order_update":
