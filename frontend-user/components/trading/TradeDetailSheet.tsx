@@ -506,10 +506,15 @@ function TradeDetailSheetInner({ token, open, onClose, onSwap, initialSide, seed
     /(FUT|OPT)/.test(_segUp) &&
     _segWallet?.fno_free_margin != null &&
     Number(_segWallet?.pledge_limit ?? 0) > 0;
+  // The server's free margin for this wallet (cash + credit + this wallet's
+  // floating P&L) — what segment_wallet_service.block_margin checks, and what
+  // the desktop order panel shows. Cash + credit only for an older payload.
   const availableMargin = _pledgeFno
     ? Number(_segWallet.fno_free_margin)
     : _segWallet
-      ? Number(_segWallet.available_balance ?? 0) + Number(_segWallet.credit_limit ?? 0)
+      ? _segWallet.free_margin != null
+        ? Number(_segWallet.free_margin)
+        : Number(_segWallet.available_balance ?? 0) + Number(_segWallet.credit_limit ?? 0)
       : Number(walletSummary?.available_balance ?? 0) +
         Number(walletSummary?.credit_limit ?? 0);
 

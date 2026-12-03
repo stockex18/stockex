@@ -197,14 +197,20 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
     segWallet?.fno_free_margin != null &&
     Number(segWallet?.pledge_limit ?? 0) > 0;
 
-  // Available margin (DISPLAY) = live FREE margin = equity − used_margin +
-  // credit, so it moves with floating P&L (a losing open position shrinks it
-  // in real time, matching the "Free" figure in the account bar). Display only
-  // — the insufficient-funds pre-check below still uses realised
-  // (available_balance + credit_limit), exactly like the server, so a floating
-  // loss shown here never blocks a new order.
+  // Available margin = live FREE margin of this wallet (cash + credit + this
+  // wallet's floating P&L), so it moves with the position's P&L, matching the
+  // "Free" figure in the account bar. The insufficient-funds pre-check below
+  // uses this same number — it is what the server checks (block_margin).
+  // `openPnl` is THIS wallet's P&L; the account-wide total is only a fallback
+  // for an old payload. Using the total let a loss in another wallet block an
+  // MCX order the server would have taken (3 Dec: "need 1,26,899, have
+  // −10,910.90" with Avl margin 1,56,431.10).
+  const segKind = walletKindForSegment(instrument?.segment as string | undefined);
   const openPnl = Number(
-    pnlSummary?.open_unrealised ?? pnlSummary?.unrealized_pnl ?? 0,
+    (segKind ? pnlSummary?.by_wallet?.[segKind]?.open_unrealised : undefined) ??
+      pnlSummary?.open_unrealised ??
+      pnlSummary?.unrealized_pnl ??
+      0,
   );
   const availableMargin = useMemo(() => {
     if (segWallet) {
@@ -923,11 +929,9 @@ export function OrderPanel({ instrument, ltp, bid, ask, open, high, low, close, 
       // pre-check matches the server (segment_wallet_service.block_margin) — a
       // floating profit lets the order through, a floating loss tightens it.
       // F&O with pledged shares: the server's cash + free pledge.
-      const total = pledgeFno
-        ? Number(segWallet.fno_free_margin)
-        : Number(segWallet.available_balance ?? 0) +
-          Number(segWallet.credit_limit ?? 0) +
-          openPnl;
+      // Same number as the "Avl margin" box — the server's free margin for
+      // this wallet (cash + credit + this wallet's floating P&L).
+      const total = availableMargin;
       if (intradayMargin > 0 && total < intradayMargin) {
         toast.error(
           `Insufficient balance — need ${formatINR(intradayMargin)}, have ${formatINR(total)}`,
