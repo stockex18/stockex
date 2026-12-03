@@ -100,3 +100,44 @@ def test_the_admin_wallet_box_shows_the_net_after_security(monkeypatch):
     admin = types.SimpleNamespace(id=ADMIN, role=UserRole.ADMIN, user_code="ADM59017928")
     d = asyncio.run(me.my_wallet(admin)).data
     assert (d["available_balance"], d["security_consumed"], d["net_balance"]) == (-954.43, 680.01, -1634.44)
+
+
+def test_a_type1_admin_wallet_box_shows_the_plain_wallet(monkeypatch):
+    """Type 1 (no-brokerage) admins show NO net / security split anywhere —
+    client request, 3 Dec (Upendra Sharma). The same security figure on a
+    Type 5 admin (test above) still comes off."""
+    from app.services import admin_security_service
+
+    class _Q:
+        def sort(self, *_a):
+            return self
+
+        def limit(self, *_a):
+            return self
+
+        async def to_list(self):
+            return []
+
+    async def wallet(_id):
+        return types.SimpleNamespace(
+            available_balance=Decimal128("1390000.00"), used_margin=Decimal128("0"),
+            credit_limit=Decimal128("0"),
+            settlement_outstanding=Decimal128("0"), total_deposits=Decimal128("0"),
+            total_withdrawals=Decimal128("0"), temporary_balance=Decimal128("0"),
+            temporary_total_earned=Decimal128("0"), temporary_total_released=Decimal128("0"),
+        )
+
+    async def util(_id):
+        return {"consumed": "30651.79"}
+
+    monkeypatch.setattr(me.wallet_service, "get_or_create", wallet)
+    monkeypatch.setattr(
+        me, "AdminSettlement", types.SimpleNamespace(sub_admin_id=None, find=lambda *_a: _Q())
+    )
+    monkeypatch.setattr(admin_security_service, "utilisation", util)
+
+    admin = types.SimpleNamespace(
+        id=ADMIN, role=UserRole.ADMIN, user_code="ADM77930131", no_self_brokerage=True,
+    )
+    d = asyncio.run(me.my_wallet(admin)).data
+    assert (d["available_balance"], d["security_consumed"], d["net_balance"]) == (1390000.0, 0.0, 1390000.0)
