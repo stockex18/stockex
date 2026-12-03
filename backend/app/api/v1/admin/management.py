@@ -33,6 +33,7 @@ from app.schemas.admin.management import (
     UpdateSubAdminRequest,
 )
 from app.schemas.common import APIResponse
+from app.services import admin_security_service
 from app.services import admin_management_service as mgmt
 from app.services import admin_settlement_service as stl
 from app.utils.time_utils import IST
@@ -1005,13 +1006,18 @@ async def platform_hierarchy(admin: SuperAdmin, include_closed: bool = False):
         if d.get("role") == UserRole.BROKER.value
     }
 
+    # An admin's NET = their wallets − what the super admin took from their
+    # security (brokerage share, games) — the figure their own My Wallet shows,
+    # so the super admin no longer sees a bigger number for the same admin
+    # (JKM, 3 Dec: 85,880.50 here vs 13,095.91 on his page). Display only.
     admins: list[dict] = []
     brokers: list[dict] = []
     users: list[dict] = []
     for d in rows:
         role = d.get("role")
         if role == UserRole.ADMIN.value:
-            admins.append(_base(d))
+            consumed = await admin_security_service.consumed_for_display(d["_id"])
+            admins.append({**_base(d), "security_consumed": _m(consumed)})
         elif role == UserRole.BROKER.value:
             parent = d.get("assigned_broker_id")
             aid = broker_admin[d["_id"]]

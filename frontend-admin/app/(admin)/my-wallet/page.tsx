@@ -744,6 +744,12 @@ function MemberRow({
   const given = Number(member.given_by_parent ?? 0);
   const deployed = Number(member.deployed_total ?? 0);
   const balance = Number(member.available_balance ?? 0);
+  // An admin's NET = wallet − what the super admin took from their security
+  // (brokerage share, games): the same figure their own My Wallet shows, so the
+  // two screens agree (JKM, 3 Dec). `balance` stays the wallet — paying /
+  // deducting coins works on that.
+  const securityTaken = Number(member.security_consumed ?? 0);
+  const netBalance = Number(member.net_balance ?? balance);
   const held = Number(member.temporary_balance ?? 0);
   const usedPct = given > 0 ? Math.min(100, Math.round((deployed / given) * 100)) : 0;
 
@@ -776,7 +782,15 @@ function MemberRow({
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
               <Stat label="Given by you" value={formatINR(given)} />
               <Stat label="Deployed" value={formatINR(deployed)} tone="sell" />
-              <Stat label="Balance" value={formatINR(balance)} tone="buy" />
+              {member.role === "ADMIN" && securityTaken > 0 ? (
+                <>
+                  <Stat label="Net balance" value={formatINR(netBalance)} tone={netBalance >= 0 ? "buy" : "sell"} />
+                  <Stat label="Wallet" value={formatINR(balance)} />
+                  <Stat label="Security used" value={formatINR(-securityTaken)} tone="sell" />
+                </>
+              ) : (
+                <Stat label="Balance" value={formatINR(balance)} tone="buy" />
+              )}
               {held > 0 && <Stat label="Held" value={formatINR(held)} tone="amber" />}
             </div>
             {given > 0 && (

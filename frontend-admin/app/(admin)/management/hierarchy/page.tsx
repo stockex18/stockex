@@ -23,7 +23,10 @@ type Row = {
   wallet_trading: string; // Main + NSE/BSE + MCX + Crypto + Forex, incl. blocked margin
   wallet_games: string; // Games wallet
 };
-type AdminRow = Row;
+// `security_consumed`: what the super admin took from this admin's security
+// (brokerage share, games). Own wallet for an admin shows wallet − this, the
+// same NET their own My Wallet shows (JKM, 3 Dec).
+type AdminRow = Row & { security_consumed?: string };
 type BrokerRow = Row & { parent_broker_id: string | null; admin_id: string | null };
 type UserRow = Row & {
   broker_id: string | null;
@@ -453,7 +456,23 @@ export default function HierarchyPage() {
                       <td className="px-3 py-2 text-right tabular-nums">{isUser ? "" : node.totals.brokers}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{isUser ? "" : node.totals.users}</td>
                       <td className="px-3 py-2 text-right tabular-nums">
-                        {r ? formatINR(walletTotal(r, includeGames)) : "—"}
+                        {r ? (
+                          node.kind === "ADMIN" && n((r as AdminRow).security_consumed) > 0 ? (
+                            <>
+                              <div className="font-semibold" title="Net = wallet − brokerage taken from the admin's security">
+                                {formatINR(walletTotal(r, includeGames) - n((r as AdminRow).security_consumed))}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">
+                                Wallet {formatINR(walletTotal(r, includeGames))} · Security{" "}
+                                {formatINR(-n((r as AdminRow).security_consumed))}
+                              </div>
+                            </>
+                          ) : (
+                            formatINR(walletTotal(r, includeGames))
+                          )
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
                         {isUser ? "" : formatINR(node.totals.userWallet)}
