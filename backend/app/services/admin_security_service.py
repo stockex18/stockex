@@ -770,7 +770,7 @@ async def utilisation(admin_id) -> dict:
     }
 
 
-async def consumed_for_display(admin_id) -> Decimal:
+async def consumed_for_display(admin_id, admin: User | None = None) -> Decimal:
     """What the super admin has taken from this admin's security money
     (brokerage share, P&L share, games), for the admin's NET balance =
     wallet − this. It never passes through the wallet, so the wallet alone
@@ -780,7 +780,19 @@ async def consumed_for_display(admin_id) -> Decimal:
     My Wallet, the super admin's "Fund my members" and the Hierarchy page —
     so they cannot disagree (JKM, 3 Dec: 13,095.91 on his page vs 85,880.50
     on the super admin's). Display only; a failure reads as 0 so a display
-    figure never breaks the page."""
+    figure never breaks the page.
+
+    Type 1 admins (no-brokerage: the super admin takes the whole brokerage
+    and the whole P&L) read 0, so every screen shows their plain wallet with
+    no net / security split — client request, 3 Dec (Upendra Sharma). Pass
+    `admin` when the caller already has the record (saves a read); only a
+    CONFIRMED Type 1 reads 0 — if the type cannot be read, the figure shows."""
+    try:
+        u = admin if admin is not None else await User.get(PydanticObjectId(str(admin_id)))
+        if _admin_type_n(u) == 1:
+            return ZERO
+    except Exception:  # noqa: BLE001
+        logger.debug("security_display_type_failed", exc_info=True)
     try:
         return to_decimal((await utilisation(admin_id))["consumed"])
     except Exception:  # noqa: BLE001

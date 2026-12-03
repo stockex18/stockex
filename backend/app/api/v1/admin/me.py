@@ -204,7 +204,7 @@ async def my_wallet(admin: CurrentAdmin):
     # Display only — the money stays where it is (operator, 23 Nov).
     consumed = ZERO
     if admin.role == UserRole.ADMIN:
-        consumed = await admin_security_service.consumed_for_display(admin.id)
+        consumed = await admin_security_service.consumed_for_display(admin.id, admin)
 
     return APIResponse(
         data={
@@ -615,7 +615,7 @@ async def my_members(admin: CurrentAdmin, q: str | None = Query(None)):
     consumed_by_admin: dict[str, Decimal] = {}
     for m in members:
         if m.role == UserRole.ADMIN:
-            consumed_by_admin[str(m.id)] = await admin_security_service.consumed_for_display(m.id)
+            consumed_by_admin[str(m.id)] = await admin_security_service.consumed_for_display(m.id, m)
 
     out: list[dict] = []
     for m in members:
