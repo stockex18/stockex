@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     # sits comfortably under the chosen interval.
     RISK_TICK_SEC: float = 1.0
 
+    # Demo positions are risk-checked (SL/TP + stop-out) on every Nth risk
+    # tick; real-money positions always run every tick. 1 = every tick, same
+    # as real. It was 5, which at RISK_TICK_SEC=1.0 left a demo SL up to 5 s
+    # late (clients saw 3-4 s). Raise it again only if
+    # risk_enforcer_tick_overrun comes back.
+    RISK_DEMO_EVERY_N: int = 1
+
     # ── Redis ────────────────────────────────────────────────────────
     REDIS_URL: str = "redis://localhost:6379/0"
     # Bumped from 50 → 300 after the market_tick_loop started raising
