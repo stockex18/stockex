@@ -37,6 +37,7 @@ import { ListSkeleton } from "@/components/common/Skeleton";
 // the separate /orders page so the trader sees every state in one row.
 type TabKey =
   | "position"
+  | "orders"
   | "active"
   | "pending"
   | "closed"
@@ -409,6 +410,34 @@ export default function PositionsPage() {
     refetchInterval: 10000,
     enabled: tab === "rejected",
   });
+  // Order history (client, 4 Dec 2026): every order the user placed, newest
+  // first, that is no longer working — Executed, Cancelled, Rejected — 50 at
+  // a time. Working orders stay on the Pending tab. Lazy (only while the tab
+  // is open) with a slow poll; history barely changes.
+  const ORDER_PAGE = 50;
+  const {
+    data: historyPages,
+    isFetching: historyLoading,
+    fetchNextPage: fetchMoreHistory,
+    hasNextPage: hasMoreHistory,
+    isFetchingNextPage: loadingMoreHistory,
+  } = useInfiniteQuery<any[]>({
+    queryKey: ["orders", "history"],
+    queryFn: ({ pageParam }) => OrderAPI.history(pageParam as number, ORDER_PAGE),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length === ORDER_PAGE ? allPages.length * ORDER_PAGE : undefined,
+    refetchInterval: 15000,
+    staleTime: 5000,
+    enabled: tab === "orders",
+  });
+  const orderHistory = useMemo(
+    () =>
+      (historyPages?.pages.flat() ?? []).filter(
+        (o: any) => !["PENDING", "OPEN", "TRIGGERED"].includes(String(o?.status ?? "").toUpperCase()),
+      ),
+    [historyPages],
+  );
 
   // Wallet snapshot for the top status strip.
   const { data: wallet } = useQuery<any>({
@@ -1149,6 +1178,41 @@ export default function PositionsPage() {
     },
   ];
 
+  // Order-history columns: when first, then the order itself. "Reason" is
+  // the rejection message, or why the system placed it (Stop Loss, Target,
+  // Stop-out …) — blank for an ordinary order the user placed.
+  const orderHistoryCols: Column<any>[] = [
+    {
+      key: "created_at",
+      header: "Time",
+      render: (r) => (
+        <span className="whitespace-nowrap font-tabular text-xs tabular-nums text-foreground">
+          {formatIST(r.executed_at ?? r.created_at, { withSeconds: true })}
+        </span>
+      ),
+    },
+    ...orderCols
+      .filter((c) => c.key !== "created_at" && c.key !== "reason")
+      .map((c) =>
+        c.key === "price"
+          ? {
+              ...c,
+              // Fill price, else the order's own limit / trigger; "—" for an
+              // order that never had one (a rejected MARKET order).
+              render: (r: any) => {
+                const px = orderHistoryPrice(r);
+                return px > 0 ? formatPrice(px, r.segment, r.exchange) : "—";
+              },
+            }
+          : c,
+      ),
+    {
+      key: "reason",
+      header: "Reason",
+      render: (r) => <OrderReason o={r} />,
+    },
+  ];
+
   // Closed-tab columns: realized P&L is the headline number, no live LTP
   // because the position is fully exited. Stays in the same table shape
   // so the user's eye doesn't have to relearn the column layout when
@@ -1461,6 +1525,12 @@ export default function PositionsPage() {
                   rows: pending,
                   loading: pendingLoading && !pendingRaw,
                 }
+              : tab === "orders"
+                ? {
+                    columns: orderHistoryCols,
+                    rows: filterByAcct(orderHistory),
+                    loading: historyLoading && !historyPages,
+                  }
               : { columns: positionCols, rows: filterByAcct(open), loading: openLoading && !open };
 
   return (
@@ -1658,17 +1728,22 @@ export default function PositionsPage() {
           back here (operator request): resting LIMIT / SL-M orders belong
           next to the positions they will become, not on a separate page.
           Cancelled / Rejected stay on /orders. On mobile the tabs fill the
-          row as 4 equal-width segments
+          row as 5 equal-width segments
           (segmented-control look) so they're evenly spaced instead of
           bunched on the left; md+ falls back to left-aligned underline
           tabs. */}
-      <div data-tour="ps-tabs" className="grid grid-cols-4 gap-1 rounded-xl bg-muted/20 p-1 ring-1 ring-inset ring-border/40 md:flex md:items-center md:gap-6 md:rounded-none md:bg-transparent md:p-0 md:ring-0 md:border-b md:border-border">
+      <div data-tour="ps-tabs" className="grid grid-cols-5 gap-1 rounded-xl bg-muted/20 p-1 ring-1 ring-inset ring-border/40 md:flex md:items-center md:gap-6 md:rounded-none md:bg-transparent md:p-0 md:ring-0 md:border-b md:border-border">
         <TabBtn
           active={tab === "position"}
           count={counts.position}
           onClick={() => setTab("position")}
         >
           Position
+        </TabBtn>
+        {/* Order history right after Position (client, 4 Dec 2026). */}
+        <TabBtn active={tab === "orders"} count={0} onClick={() => setTab("orders")}>
+          <span className="md:hidden">Orders</span>
+          <span className="hidden md:inline">Order history</span>
         </TabBtn>
         <TabBtn active={tab === "active"} count={counts.active} onClick={() => setTab("active")}>
           Active
@@ -1797,6 +1872,34 @@ export default function PositionsPage() {
                 loading={tableProps.loading}
               />
             </div>
+          </>
+        ) : tab === "orders" ? (
+          <>
+            <div className="md:hidden">
+              <OrderHistoryMobileList
+                rows={filterByAcct(orderHistory)}
+                loading={historyLoading && !historyPages}
+              />
+            </div>
+            <div className="hidden md:block">
+              <DataTable
+                columns={tableProps.columns}
+                rows={tableProps.rows}
+                keyExtractor={(r) => r.id}
+                loading={tableProps.loading}
+              />
+            </div>
+            {hasMoreHistory && (
+              <div className="flex justify-center py-4">
+                <button
+                  onClick={() => fetchMoreHistory()}
+                  disabled={loadingMoreHistory}
+                  className="rounded-md border border-border px-5 py-2 text-sm text-muted-foreground hover:bg-muted disabled:opacity-50"
+                >
+                  {loadingMoreHistory ? "Loading…" : "Load older orders"}
+                </button>
+              </div>
+            )}
           </>
         ) : tab === "pending" ? (
           <>
@@ -3164,6 +3267,125 @@ function ActiveMobileCard({
 // ─────────────────────────────────────────────────────────────────
 // Pending-order mobile list + card + edit dialog
 // ─────────────────────────────────────────────────────────────────
+/** Fill price, else the order's limit / trigger price; 0 when it had none. */
+function orderHistoryPrice(o: any): number {
+  const filled = Number(o?.average_price ?? 0);
+  return filled > 0 ? filled : Number(o?.price ?? 0) || Number(o?.trigger_price ?? 0);
+}
+
+/** Why the system placed this order (`reason` from the orders API: SL_HIT,
+ *  TP_HIT, STOP_OUT, ADMIN_CLOSE …) — null for an ordinary user order. */
+function orderReasonCode(o: any): string | null {
+  const code = String(o?.reason ?? o?.close_reason ?? "").toUpperCase();
+  return code && code !== "USER" ? code : null;
+}
+
+/** Order-history "Reason": the rejection message, else the system reason
+ *  chip, else a dash. */
+function OrderReason({ o }: { o: any }) {
+  if (o?.rejection_reason) return <span className="text-[11px] text-sell">{o.rejection_reason}</span>;
+  const code = orderReasonCode(o);
+  return code ? <CloseReasonChip reason={code} /> : <span className="text-muted-foreground/60 text-xs">—</span>;
+}
+
+/** Mobile list for the Order history tab — one card per finished order
+ *  (Executed / Cancelled / Rejected), same visual language as the pending
+ *  cards: side stripe + pill, symbol, time, fill / order price, status. */
+function OrderHistoryMobileList({ rows, loading }: { rows: any[]; loading: boolean }) {
+  if (loading) return <ListSkeleton rows={5} />;
+  if (!rows || rows.length === 0) {
+    return (
+      <div className="grid place-items-center py-10 text-sm text-muted-foreground">
+        No orders yet.
+      </div>
+    );
+  }
+  return (
+    <ul className="space-y-3">
+      {rows.map((o) => (
+        <OrderHistoryCard key={o.id} o={o} />
+      ))}
+    </ul>
+  );
+}
+
+const ORDER_STATUS_TONE: Record<string, string> = {
+  EXECUTED: "bg-buy/10 text-buy ring-buy/30",
+  COMPLETE: "bg-buy/10 text-buy ring-buy/30",
+  CANCELLED: "bg-muted/40 text-muted-foreground ring-border",
+  REJECTED: "bg-sell/10 text-sell ring-sell/30",
+};
+
+function OrderHistoryCard({ o }: { o: any }) {
+  const side: "BUY" | "SELL" = String(o?.action ?? "").toUpperCase() === "SELL" ? "SELL" : "BUY";
+  const lots = Number(o?.lots ?? 0);
+  const qty = Number(o?.quantity ?? lots * Number(o?.lot_size ?? 1));
+  const orderType = String(o?.order_type ?? "").toUpperCase();
+  const status = String(o?.status ?? "").toUpperCase();
+  const filled = Number(o?.average_price ?? 0);
+  const px = orderHistoryPrice(o);
+  const ts = o?.executed_at ?? o?.created_at ?? null;
+  return (
+    <li className="group relative overflow-hidden rounded-xl border border-border/70 bg-gradient-to-b from-card to-card/60 p-3.5 shadow-sm ring-1 ring-inset ring-white/5">
+      <span
+        aria-hidden
+        className={cn("absolute inset-y-0 left-0 w-0.5", side === "BUY" ? "bg-buy/60" : "bg-sell/60")}
+      />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              "rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ring-1 ring-inset",
+              side === "BUY" ? "bg-buy/10 text-buy ring-buy/30" : "bg-sell/10 text-sell ring-sell/30",
+            )}
+          >
+            {side}
+          </span>
+          <span className="font-tabular text-xs text-muted-foreground">
+            <span className="opacity-70">Qty</span>{" "}
+            <span className="font-semibold tabular-nums text-foreground/80">{fmtQty(qty || lots)}</span>
+          </span>
+          <span className="rounded-md border border-border/70 bg-muted/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {orderType || "—"}
+          </span>
+        </div>
+        <span
+          className={cn(
+            "rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ring-1 ring-inset",
+            ORDER_STATUS_TONE[status] ?? "bg-muted/40 text-muted-foreground ring-border",
+          )}
+        >
+          {status || "—"}
+        </span>
+      </div>
+      <div className="mt-2 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="truncate text-base font-bold leading-tight">{o?.symbol ?? o?.instrument?.symbol ?? "—"}</div>
+          <div className="mt-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+            {o?.exchange ?? o?.segment ?? "—"}
+            {ts && (
+              <span className="ml-2 font-tabular normal-case text-muted-foreground/80">
+                {formatIST(ts, { withSeconds: true })}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="font-tabular text-sm font-semibold tabular-nums">
+            {px > 0 ? fmtFeedPrice(px, o?.currency_quote, o?.segment, o?.exchange) : "—"}
+          </div>
+          <div className="text-[10px] uppercase text-muted-foreground">{filled > 0 ? "filled at" : "order price"}</div>
+        </div>
+      </div>
+      {(o?.rejection_reason || orderReasonCode(o)) && (
+        <div className="mt-2 border-t border-border/50 pt-2 text-[11px]">
+          <OrderReason o={o} />
+        </div>
+      )}
+    </li>
+  );
+}
+
 function PendingMobileList({
   rows,
   loading,

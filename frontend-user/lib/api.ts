@@ -552,6 +552,10 @@ export const SegmentSettingsAPI = {
 
 export const OrderAPI = {
   list: (status?: string) => unwrap<any[]>(api.get("/user/orders", { params: { status } })),
+  /** One page of the user's orders, newest first (every status) — the
+   *  Positions page "Order history" tab pages through it. */
+  history: (skip: number, limit = 50) =>
+    unwrap<any[]>(api.get("/user/orders", { params: { skip, limit } })),
   detail: (id: string) => unwrap<any>(api.get(`/user/orders/${id}`)),
   place: (body: any) => unwrap<any>(api.post("/user/orders", body)),
   modify: (id: string, body: any) => unwrap<any>(api.put(`/user/orders/${id}`, body)),
