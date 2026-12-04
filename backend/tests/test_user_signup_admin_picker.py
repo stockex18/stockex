@@ -6,8 +6,10 @@ settings — when the super admin turns it OFF the field is not shown at all.
 
 The rules pinned here:
   * OFF (the default): signup is exactly what it was — `admin_id` is ignored;
-  * ON: the admin is required, must be active and not hidden, and the broker
-    must be one of THAT admin's brokers;
+  * ON: the user picks EITHER an admin OR a broker (client, 4 Dec 2026) —
+    an admin alone places them directly under that admin (no broker), a
+    broker alone under that broker; both or neither is refused, and the admin
+    must be active and not hidden;
   * a referral still wins over any pick;
   * the broker list can be narrowed to one admin.
 """
@@ -76,24 +78,45 @@ def test_off_signup_is_unchanged_and_admin_id_is_ignored(signup):
     assert (admin_id, broker_id, ancestry, origin) == ("a1", "br1", ["br1"], "BROKER_PICK")
 
 
-def test_on_admin_is_required(signup):
+def test_on_admin_alone_places_the_user_directly_under_that_admin(signup):
+    signup["on"] = True
+    admin_id, broker_id, ancestry, origin, _ = _place(_payload(admin_id="b1", broker_id=""))
+    assert (admin_id, broker_id, ancestry, origin) == ("b1", None, [], "ADMIN_PICK")
+    _, broker_id, *_ = _place(_payload(admin_id="a1", broker_id=None))
+    assert broker_id is None
+
+
+def test_on_broker_alone_places_the_user_under_that_broker(signup):
+    signup["on"] = True
+    admin_id, broker_id, ancestry, origin, _ = _place(_payload(admin_id=None, broker_id="br2"))
+    assert (admin_id, broker_id, ancestry, origin) == ("b1", "br2", ["br2"], "BROKER_PICK")
+
+
+def test_on_admin_and_broker_together_are_refused(signup):
+    signup["on"] = True
+    with pytest.raises(ValidationFailedError, match="not both"):
+        _place(_payload(admin_id="a1", broker_id="br1"))  # even a matching pair
+
+
+def test_on_one_of_them_is_required(signup):
+    signup["on"] = True
+    with pytest.raises(ValidationFailedError, match="an admin or a broker"):
+        _place(_payload(admin_id=None, broker_id=""))
+
+
+def test_on_admin_must_be_valid(signup):
     signup["on"] = True
     with pytest.raises(ValidationFailedError, match="valid admin"):
-        _place(_payload(admin_id=None))
-    with pytest.raises(ValidationFailedError, match="valid admin"):
-        _place(_payload(admin_id="hidden-or-blocked"))
+        _place(_payload(admin_id="hidden-or-blocked", broker_id=""))
 
 
-def test_on_broker_must_belong_to_the_chosen_admin(signup):
+def test_on_broker_must_be_valid(signup):
     signup["on"] = True
-    with pytest.raises(ValidationFailedError, match="not under the admin"):
-        _place(_payload(admin_id="b1", broker_id="br1"))
-    admin_id, broker_id, *_ = _place(_payload(admin_id="b1", broker_id="br2"))
-    assert (admin_id, broker_id) == ("b1", "br2")
+    with pytest.raises(ValidationFailedError, match="valid broker"):
+        _place(_payload(admin_id=None, broker_id="gone"))
 
 
-def test_on_broker_is_still_required(signup):
-    signup["on"] = True
+def test_off_broker_is_still_required(signup):
     with pytest.raises(ValidationFailedError, match="valid broker"):
         _place(_payload(admin_id="a1", broker_id=""))
 

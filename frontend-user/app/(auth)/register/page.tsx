@@ -217,11 +217,13 @@ function RegisterPageInner() {
   async function onSubmit(values: FormValues) {
     // Broker is REQUIRED (unless a referral link already places the user under
     // its referrer's broker). Block submit until one is picked.
-    if (adminPicker && !values.admin_id) {
-      form.setError("admin_id", { message: "Please choose your admin" });
+    // With "Choose your admin" on, the user picks EITHER an admin (joins
+    // directly under them) OR a broker — one of the two is required.
+    if (adminPicker && !refCode && !values.admin_id && !values.broker_id) {
+      form.setError("admin_id", { message: "Choose an admin or a broker below" });
       return;
     }
-    if (!refCode && !values.broker_id) {
+    if (!adminPicker && !refCode && !values.broker_id) {
       form.setError("broker_id", { message: "Please choose your broker" });
       return;
     }
@@ -241,8 +243,9 @@ function RegisterPageInner() {
         email: values.email,
         mobile: values.mobile,
         password: values.password,
-        broker_id: values.broker_id,
-        admin_id: adminPicker ? values.admin_id : undefined,
+        // Only one of the two is sent while the admin field is on.
+        broker_id: adminPicker && values.admin_id ? undefined : values.broker_id,
+        admin_id: adminPicker && values.admin_id ? values.admin_id : undefined,
         gender: values.gender,
         otp: needOtp ? values.otp : undefined,
         referral_code: refCode || branding?.user_code || undefined,
@@ -276,12 +279,17 @@ function RegisterPageInner() {
   function pickGender(g: ClientGender) {
     form.setValue("gender", g, { shouldValidate: true });
   }
-  // A new admin means a new broker list: the broker picked under the old
-  // admin is not one of this admin's, so it is cleared.
+  // Admin and broker are either/or (client, 4 Dec): picking an admin clears
+  // any broker — the user joins directly under the admin.
   function pickAdmin(a: SignupAdminOption | null) {
     setSelectedAdmin(a);
     form.setValue("admin_id", a?.id ?? "");
     if (a) form.clearErrors("admin_id");
+    form.setValue("broker_id", "");
+    setSelectedBroker(null);
+    setPickerOpen(false);
+  }
+  function clearBroker() {
     form.setValue("broker_id", "");
     setSelectedBroker(null);
     setPickerOpen(false);
@@ -614,18 +622,51 @@ function RegisterPageInner() {
         {adminPicker && (
           <div className="space-y-1.5">
             <Label className="text-sm font-semibold text-foreground">Choose your admin</Label>
-            <AdminChooser value={selectedAdmin} onChange={pickAdmin} />
+            {selectedBroker ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-xs text-muted-foreground opacity-70">
+                <span className="flex items-center gap-2">
+                  <UserCog className="size-4 shrink-0" />
+                  You chose a broker below — clear it to join an admin directly instead.
+                </span>
+                <button
+                  type="button"
+                  onClick={clearBroker}
+                  className="shrink-0 font-bold text-primary hover:opacity-80"
+                >
+                  Clear
+                </button>
+              </div>
+            ) : (
+              <AdminChooser value={selectedAdmin} onChange={pickAdmin} />
+            )}
             {form.formState.errors.admin_id && (
               <p className="text-xs text-destructive">{form.formState.errors.admin_id.message}</p>
             )}
           </div>
         )}
         <div className="space-y-1.5">
-          <Label className="text-sm font-semibold text-foreground">Choose your broker</Label>
-          {adminPicker && !selectedAdmin ? (
-            <div className="flex items-center gap-2.5 rounded-xl border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
-              <UserCog className="size-4 shrink-0" />
-              Choose your admin above to see their brokers.
+          <Label className="text-sm font-semibold text-foreground">
+            {adminPicker ? "Or choose your broker" : "Choose your broker"}
+          </Label>
+          {adminPicker && selectedAdmin ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-xs text-muted-foreground opacity-70">
+              <span className="flex items-center gap-2">
+                <Building2 className="size-4 shrink-0" />
+                <span>
+                  You&apos;ll join directly under{" "}
+                  <span className="font-bold text-foreground">
+                    {selectedAdmin.full_name || selectedAdmin.user_code}
+                  </span>{" "}
+                  — no broker needed.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => pickAdmin(null)}
+                className="shrink-0 font-bold text-primary hover:opacity-80"
+              >
+                Clear
+              </button>
             </div>
           ) : !gender ? (
             <div className="flex items-center gap-2.5 rounded-xl border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
@@ -671,12 +712,12 @@ function RegisterPageInner() {
             </div>
           ) : (
             <BrokerPicker
-              key={`${gender}-${selectedAdmin?.id ?? ""}`}
+              key={gender}
               gender={gender}
-              adminId={adminPicker ? selectedAdmin?.id : null}
               value={brokerId || null}
               onSelect={(b) => {
                 form.setValue("broker_id", b.id, { shouldValidate: true });
+                form.clearErrors("admin_id");
                 setSelectedBroker(b);
                 setPickerOpen(false);
               }}
