@@ -91,10 +91,13 @@ async def _resolve_signup_placement(payload: RegisterRequest, request: Request |
     referral and no valid broker is rejected. Shared by real + demo signup so a
     demo account already sits under the right broker, ready for conversion.
 
-    While the super admin has the "Choose your admin" field ON, the admin is
-    required too and the broker must belong to that admin — the form narrows
-    the broker list to the chosen admin, and a hand-made request must not get
-    round it. With the field OFF, `admin_id` is ignored.
+    While the super admin has the "Choose your admin" field ON, the user picks
+    EITHER an admin OR a broker, never both (client request, 4 Dec 2026):
+    an admin alone places the user DIRECTLY under that admin (no broker — the
+    same shape as a user an admin takes back from a broker); a broker alone
+    places them under that broker, as before. Both, or neither, is refused, so
+    a hand-made request can't get round the form. With the field OFF,
+    `admin_id` is ignored and the broker is required, as before.
     """
     from app.services import broker_search_service
 
@@ -107,20 +110,24 @@ async def _resolve_signup_placement(payload: RegisterRequest, request: Request |
             "REFERRAL",
             referrer,
         )
-    picked_admin = None
     if await broker_search_service.user_signup_admin_picker_enabled():
-        picked_admin = await broker_search_service.resolve_user_signup_admin(
-            payload.admin_id or ""
-        )
-        if picked_admin is None:
-            raise ValidationFailedError("Please choose a valid admin to sign up.")
+        has_admin, has_broker = bool(payload.admin_id), bool(payload.broker_id)
+        if has_admin and has_broker:
+            raise ValidationFailedError(
+                "Choose either an admin or a broker to sign up under — not both."
+            )
+        if not has_admin and not has_broker:
+            raise ValidationFailedError("Please choose an admin or a broker to sign up.")
+        if has_admin:
+            picked_admin = await broker_search_service.resolve_user_signup_admin(
+                payload.admin_id or ""
+            )
+            if picked_admin is None:
+                raise ValidationFailedError("Please choose a valid admin to sign up.")
+            return (picked_admin.id, None, [], "ADMIN_PICK", referrer)
     broker = await broker_search_service.resolve_active_visible_broker(payload.broker_id or "")
     if broker is None:
         raise ValidationFailedError("Please choose a valid broker to sign up.")
-    if picked_admin is not None and broker.assigned_admin_id != picked_admin.id:
-        raise ValidationFailedError(
-            "This broker is not under the admin you chose. Please pick again."
-        )
     return (
         broker.assigned_admin_id,
         broker.id,
