@@ -7,6 +7,9 @@ points under the bid, 100 qty), SELL 1,20,585 with the real bid at 1,20,544.
 Fyers' quote taken at placement matched our NEXT tick every time, so the fill
 uses it (operator, 26 Nov). The order panel's price no longer moves a MARKET
 fill either way: within the old 1 % cap it was a free ~1,200 a unit on gold.
+
+4 Dec (operator): Fyers only in the broker's favour. A BUY fills at the higher
+of ours and Fyers' ask, a SELL at the lower of ours and Fyers' bid.
 """
 
 import asyncio
@@ -44,6 +47,15 @@ def test_the_25_nov_sell_fills_at_the_real_bid():
     assert side(OrderAction.SELL, D("120585"), D("120544"), D("120578")) == D("120544")
 
 
+def test_fyers_is_taken_only_in_the_brokers_favour():
+    # BUY: ours 1000, Fyers 1003 -> 1003; Fyers 997 -> ours, 1000.
+    assert side(OrderAction.BUY, D("1000"), D("1002"), D("1003")) == D("1003")
+    assert side(OrderAction.BUY, D("1000"), D("996"), D("997")) == D("1000")
+    # SELL: ours 1000, Fyers 997 -> 997; Fyers 1003 -> ours, 1000.
+    assert side(OrderAction.SELL, D("1000"), D("997"), D("998")) == D("997")
+    assert side(OrderAction.SELL, D("1000"), D("1003"), D("1004")) == D("1000")
+
+
 def test_no_fyers_keeps_our_quote():
     assert side(OrderAction.BUY, D("120430"), none=True) is None
 
@@ -59,7 +71,7 @@ def test_a_crossed_or_far_off_fyers_quote_is_ignored():
 
 def test_a_market_order_fills_at_the_live_side_not_the_screen():
     src = inspect.getsource(me.execute_market_order)
-    assert "_fyers_live_side(fyers_task, order.action, live_side)" in src
+    assert "_fyers_live_side(fyers_task, order.action, live_side or (ltp" in src
     i = src.index('not in ("SL_HIT", "TP_HIT") and live_side is not None:')
     assert "fill_price = live_side" in src[i : i + 120]
     assert "_never_worse_than_live" not in inspect.getsource(me)

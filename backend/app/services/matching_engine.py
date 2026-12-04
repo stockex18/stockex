@@ -74,7 +74,12 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
     the order was placed, was right every time (it matched our NEXT tick), so
     the fill uses it (operator, 26 Nov: "Fyers ka price"). Anything wrong with
     it - not connected, slow, crossed, or far from ours - and the fill keeps
-    our own quote, as before."""
+    our own quote, as before.
+
+    Broker's favour only (operator, 4 Dec): Fyers is taken only when it is
+    worse for the client - a higher BUY, a lower SELL. Otherwise our own
+    price stands. So a BUY fills at the higher of the two, a SELL at the
+    lower."""
     if task is None:
         return None
     try:
@@ -97,7 +102,9 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
             extra={"fyers": str(side), "ours": str(kite_side), "action": str(action)},
         )
         return None
-    return side
+    if not kite_side or kite_side <= 0:
+        return side
+    return max(side, kite_side) if action == OrderAction.BUY else min(side, kite_side)
 
 
 async def execute_market_order(
@@ -194,8 +201,9 @@ async def execute_market_order(
         live_side = bid if (bid is not None and bid > 0) else None
     # The fresher market: Fyers' quote from the moment of placement, when it
     # is there and sane (see `_fyers_live_side`). Admin "Manual" prices below
-    # still win over it.
-    _fy = await _fyers_live_side(fyers_task, order.action, live_side)
+    # still win over it. Compared against our LTP when the bid/ask is gone
+    # (crossed / missing), so Fyers can't hand the client a better price then.
+    _fy = await _fyers_live_side(fyers_task, order.action, live_side or (ltp if ltp and ltp > 0 else None))
     if _fy is not None:
         live_side = _fy
 
