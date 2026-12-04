@@ -170,19 +170,21 @@ def test_a_normal_acceptance_is_not(body):
 
 
 # ── what goes on the wire ────────────────────────────────────────────
-def test_the_request_carries_every_field_dlt_requires(aqua, redis):
+def test_the_request_is_exactly_the_client_approved_call(aqua, redis):
+    """4 Dec 2026: the client approved AquaSMS's plain call —
+    /sendSMS?username&message&sendername&smstype=TRANS&numbers&apikey — those
+    six fields and nothing else (no peid / templateid, which /v2 took)."""
     seen, _ = aqua
     run(sms.send_otp("9876543296", "654321"))
     assert len(seen) == 1
     req = seen[0]
     q = dict(req.url.params)
     assert req.url.scheme == "https"
-    assert req.url.path == "/v2/sendSMS"
+    assert req.url.path == "/sendSMS"
+    assert set(q) == {"username", "message", "sendername", "smstype", "numbers", "apikey"}
     assert q["smstype"] == "TRANS"
     assert q["sendername"] == "CRTFUL"
     assert q["numbers"] == "9876543296"
-    assert q["peid"] == "1201000000000000001"
-    assert q["templateid"] == "1207000000000000001"
     assert q["message"] == "Your OTP code for verification is : 654321 CRTFUL"
     assert q["apikey"] == KEY
 
@@ -213,13 +215,23 @@ def test_a_number_that_is_not_ten_digits_is_refused_before_anything_is_spent(aqu
     assert seen == []
 
 
-def test_an_unconfigured_gateway_refuses_rather_than_sending_blind(aqua, redis, monkeypatch):
+@pytest.mark.parametrize("field", ["AQUASMS_USERNAME", "SMS_SENDER_ID"])
+def test_an_unconfigured_gateway_refuses_rather_than_sending_blind(aqua, redis, monkeypatch, field):
     seen, _ = aqua
-    monkeypatch.setattr(settings, "AQUASMS_PEID", "")
+    monkeypatch.setattr(settings, field, "")
     assert sms.is_configured() is False
     with pytest.raises(sms.SmsError):
         run(sms.send_otp("9876543296", "111111"))
     assert seen == []
+
+
+def test_dlt_ids_are_not_needed_for_the_approved_call(aqua, redis, monkeypatch):
+    seen, _ = aqua
+    monkeypatch.setattr(settings, "AQUASMS_PEID", "")
+    monkeypatch.setattr(settings, "AQUASMS_OTP_TEMPLATE_ID", "")
+    assert sms.is_configured() is True
+    run(sms.send_otp("9876543296", "222222"))
+    assert len(seen) == 1 and "peid" not in dict(seen[0].url.params)
 
 
 def test_the_mock_provider_sends_nothing(aqua, redis, monkeypatch):

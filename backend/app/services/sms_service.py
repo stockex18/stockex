@@ -103,11 +103,10 @@ def render_otp_message(code: str) -> str:
 
 def is_configured() -> bool:
     if settings.SMS_PROVIDER == "aquasms":
+        # The approved /sendSMS call needs only these three (plus the text).
         return bool(
             settings.AQUASMS_USERNAME
             and settings.SMS_API_KEY.get_secret_value()
-            and settings.AQUASMS_PEID
-            and settings.AQUASMS_OTP_TEMPLATE_ID
             and settings.SMS_SENDER_ID
         )
     return settings.SMS_PROVIDER == "mock"
@@ -213,17 +212,16 @@ async def send_otp(mobile: str, code: str) -> None:
     if not is_configured():
         raise SmsError("AquaSMS is not fully configured")
 
+    # Exactly the client-approved call (4 Dec 2026): these six fields, no more.
     params = {
         "username": settings.AQUASMS_USERNAME,
-        "apikey": settings.SMS_API_KEY.get_secret_value(),
         "message": message,
         "sendername": settings.SMS_SENDER_ID,
         "smstype": "TRANS",
         "numbers": n,
-        "peid": settings.AQUASMS_PEID,
-        "templateid": settings.AQUASMS_OTP_TEMPLATE_ID,
+        "apikey": settings.SMS_API_KEY.get_secret_value(),
     }
-    url = settings.AQUASMS_BASE_URL.rstrip("/") + "/v2/sendSMS"
+    url = settings.AQUASMS_BASE_URL.rstrip("/") + "/" + settings.AQUASMS_SEND_PATH.lstrip("/")
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             resp = await c.get(url, params=params)
