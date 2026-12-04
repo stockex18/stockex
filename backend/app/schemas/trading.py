@@ -57,6 +57,10 @@ class OrderOut(BaseModel):
     average_price: str
     status: str
     rejection_reason: str | None = None
+    # Why the order happened — SL_HIT / TP_HIT / STOP_OUT / AUTO / ADMIN_CLOSE /
+    # ADMIN / USER (order_reason_code). The orders endpoint always built it,
+    # but without this field the response model dropped it on the way out.
+    reason: str | None = None
     is_amo: bool
     margin_blocked: str
     brokerage: str
