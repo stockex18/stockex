@@ -357,11 +357,27 @@ async def test_the_goldten_fill_on_fyers_ask_is_ok(goldten):
     assert row.zerodha_ask.to_decimal() == Decimal("136515")  # background read still saved
 
 
-async def test_a_fill_outside_fyers_is_still_a_mismatch(goldten):
+async def test_a_fill_in_the_brokers_favour_is_ok(goldten):
+    # 4 Dec: a BUY above Fyers' ask is the fill rule (broker's favour), not a fault.
     trade = Namespace(id=ObjectId(), price=Decimal("136520"), market_price=Decimal("136520"))
+    await _run_with_trade(_goldten_order(), trade)
+    assert goldten[0].status.value == "OK"
+    assert goldten[0].note == "Broker favour (Fyers 136514)"
+    assert goldten[0].difference.to_decimal() == Decimal("6")
+
+
+async def test_a_fill_in_the_clients_favour_is_still_a_mismatch(goldten):
+    trade = Namespace(id=ObjectId(), price=Decimal("136508"), market_price=Decimal("136508"))
     await _run_with_trade(_goldten_order(), trade)
     assert goldten[0].status.value == "MISMATCH"
     assert goldten[0].difference.to_decimal() == Decimal("6")
+
+
+async def test_a_broker_side_fill_far_off_fyers_is_still_a_mismatch(goldten):
+    # 1 % above the ask: past what the engine trusts, so a data fault, not the rule.
+    trade = Namespace(id=ObjectId(), price=Decimal("137900"), market_price=Decimal("137900"))
+    await _run_with_trade(_goldten_order(), trade)
+    assert goldten[0].status.value == "MISMATCH"
 
 
 async def test_a_broker_spread_markup_is_not_judged(goldten):
