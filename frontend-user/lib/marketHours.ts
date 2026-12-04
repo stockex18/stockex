@@ -37,6 +37,25 @@ function _istDay(date: Date): number {
   return ist.getUTCDay();
 }
 
+/** International 24×5 session: shut from Friday 17:00 to Sunday 17:00 New York. */
+function _fxSessionOpen(now: Date): boolean {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const wd = parts.find((p) => p.type === "weekday")?.value;
+  const h = Number(parts.find((p) => p.type === "hour")?.value ?? "0") % 24;
+  const m = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+  const mins = h * 60 + m;
+  if (wd === "Sat") return false;
+  if (wd === "Fri" && mins >= 17 * 60) return false;
+  if (wd === "Sun" && mins < 17 * 60) return false;
+  return true;
+}
+
 /** IST calendar day "YYYY-MM-DD" for the given JS Date. */
 function _istDayKey(date: Date): string {
   return new Date(date.getTime() + (5 * 60 + 30) * 60_000).toISOString().slice(0, 10);
@@ -145,9 +164,10 @@ export function isInstrumentMarketOpen(
     seg.includes("FX") ||
     exch === "CDS"
   ) {
-    if (day === 6) return false; // Saturday closed
-    if (day === 0 && min < 21 * 60) return false; // Sun before 21:00 IST
-    return true;
+    // Friday 17:00 to Sunday 17:00 New York, DST-aware, same as the server
+    // (time_utils.fx_session_open): Saturday 03:30 to Monday 03:30 IST in
+    // winter, 02:30 in US summer. The old "Sun 21:00 IST" opened 6.5 h early.
+    return _fxSessionOpen(now);
   }
 
   // MCX commodities: Mon-Fri 09:00-23:55 IST (evening session merged).

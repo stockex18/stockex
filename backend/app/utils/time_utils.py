@@ -154,6 +154,41 @@ ROLLOVER_EXEMPT_SEGMENTS: frozenset[str] = frozenset({
 })
 
 
+# ── International 24×5 (forex, metals, energy, US stock / index CFDs) ──
+# These trade round the clock Monday to Friday and pause at the global
+# rollover, 17:00 New York. That is 03:30 IST while the US is on standard
+# time (Nov - Mar) and 02:30 IST in US summer time, so it is computed in New
+# York time, not stored as an IST clock. The week opens Sunday 17:00 New York
+# (Monday 03:30 IST in winter) and closes Friday 17:00 (Saturday 03:30 IST).
+NEW_YORK: ZoneInfo = ZoneInfo("America/New_York")
+FX_ROLLOVER_NY: time = time(17, 0)
+
+
+def fx_session_open(at: datetime | None = None) -> bool:
+    """Is the international 24×5 market open at `at` (default now)?"""
+    ny = (at or now_utc()).astimezone(NEW_YORK)
+    wd, t = ny.weekday(), ny.time()
+    if wd == 5:  # Saturday in New York
+        return False
+    if wd == 4 and t >= FX_ROLLOVER_NY:  # Friday after the close
+        return False
+    if wd == 6 and t < FX_ROLLOVER_NY:  # Sunday before the open
+        return False
+    return True
+
+
+def fx_rollover_due(at: datetime | None = None) -> str | None:
+    """The New York trading day ("YYYYMMDD") whose 17:00 rollover has just
+    passed, or None. Monday to Friday, 17:01 to 17:30 New York only: the
+    market reopens at 17:05, so a carry run late - after a restart, or on the
+    day this shipped - would square positions in the middle of the next
+    session. A run missed in that window waits for the next rollover."""
+    ny = (at or now_utc()).astimezone(NEW_YORK)
+    if ny.weekday() >= 5 or not (time(17, 1) <= ny.time() < time(17, 30)):
+        return None
+    return ny.strftime("%Y%m%d")
+
+
 def market_close_time_for_segment(segment: str | None) -> time | None:
     """IST close time for the segment's exchange group, or None when the
     segment doesn't have a daily close (forex / crypto)."""

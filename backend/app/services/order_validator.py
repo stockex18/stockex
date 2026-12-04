@@ -1860,12 +1860,17 @@ async def validate(
     if not is_amo and not is_24x7 and not is_squareoff and not _allow_last_price:
         ist = now_ist()
 
-        # 24×5 (forex / metals / energy): closed only on weekends (Sat full-day;
-        # Sun close before 17:30 ET ≈ 03:00 IST Mon)
+        # 24×5 (forex / metals / energy / US CFDs): Friday 17:00 to Sunday
+        # 17:00 New York. The old IST clock reopened at 04:00 on SUNDAY, a
+        # whole day early, so an order could fill on Friday's frozen price.
         if is_24x5:
-            wd = ist.weekday()  # Mon=0 ... Sun=6
-            if wd == 5 or (wd == 6 and ist.hour < 4):
-                raise MarketClosedError("Forex market is closed for the weekend.")
+            from app.utils.time_utils import fx_session_open
+
+            if not fx_session_open(ist):
+                raise MarketClosedError(
+                    "International market is closed for the weekend. It reopens "
+                    "Monday 03:30 IST (02:30 IST in US summer time)."
+                )
         elif _ss is None:
             # A special session (checked above) replaces all of this. Full-day
             # holidays are refused by the holiday gate above.

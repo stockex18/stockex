@@ -124,13 +124,10 @@ async def _is_segment_market_open_now(
         or "FOREX" in seg
         or seg.startswith("CDS")
     ):
-        now: _dt = now_ist()
-        wd = now.weekday()  # Mon=0 … Sun=6
-        if wd == 5:  # Saturday
-            return False
-        if wd == 6 and now.hour < 21:  # Sunday before 21:00 IST
-            return False
-        return True
+        # Friday 17:00 to Sunday 17:00 New York, DST-aware (time_utils).
+        from app.utils.time_utils import fx_session_open
+
+        return fx_session_open(now_ist())
     now2 = now_ist()
     wd2 = now2.weekday()
     if wd2 >= 5:  # Weekend

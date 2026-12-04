@@ -3038,6 +3038,16 @@ def rollover_fire_after(close_t, group_name: str) -> tuple[int, int]:
     return divmod(min(total, 23 * 60 + 59), 60)
 
 
+#: Market Control row -> the instrument segments it carries. CDS_* are the
+#: older names forex rows were seeded under.
+_INTL_CARRY_SEGMENTS: dict[str, frozenset[str]] = {
+    "FOREX": frozenset({"FOREX", "CDS_FUTURE", "CDS_OPTION_BUY", "CDS_OPTION_SELL"}),
+    "COMMODITIES": frozenset({"COMMODITIES"}),
+    "STOCKS": frozenset({"STOCKS"}),
+    "INDICES": frozenset({"INDICES"}),
+}
+
+
 async def intraday_to_carry_loop(interval_sec: float = 60.0) -> None:
     """Wake every minute; at each segment group's close minute (once per
     IST day), run `convert_intraday_to_carry` against that group.
@@ -3170,6 +3180,41 @@ async def intraday_to_carry_loop(interval_sec: float = 60.0) -> None:
                             )
             except Exception:  # noqa: BLE001
                 _log.exception("crypto_carry_rollover_failed")
+
+            # International 24×5 — forex, metals / energy, US stock and index
+            # CFDs. They had NO carry at all: an intraday position stayed MIS
+            # for ever and the overnight margin set for them (33.33× forex, 33×
+            # commodities, 25× stocks / indices) was never applied, nor was a
+            # position the wallet could not hold overnight ever squared
+            # (operator, 4 Dec: "forex commodities me bhi cf ka flow banao").
+            # Same sweep as MCX / NSE: MIS -> NRML at the overnight margin, the
+            # unaffordable part squared oldest-first. It runs once per trading
+            # day, after the segment's Market Control close when the super
+            # admin has one set, otherwise just after the market's own
+            # rollover at 17:00 New York (03:31 IST winter, 02:31 IST summer).
+            try:
+                from app.models.market_control import MarketControl
+                from app.utils.time_utils import fx_rollover_due
+                from app.utils.time_utils import parse_hhmm as _ph
+
+                for _row, _segs in _INTL_CARRY_SEGMENTS.items():
+                    _mc = await MarketControl.find_one(MarketControl.segment_name == _row)
+                    if _mc and _mc.enabled and _mc.close_time:
+                        _ct = _ph(_mc.close_time)
+                        _due = (
+                            now.strftime("%Y%m%d")
+                            if now.weekday() < 5 and (now.hour, now.minute) > (_ct.hour, _ct.minute)
+                            else None
+                        )
+                    else:
+                        _due = fx_rollover_due(now)
+                    if not _due or await _rollover_already_done(_row, _due):
+                        continue
+                    await _mark_rollover_done(_row, _due)
+                    _summary = await convert_intraday_to_carry(_segs)
+                    _log.info("intraday_to_carry_rolled", extra={"group": _row, **_summary})
+            except Exception:  # noqa: BLE001
+                _log.exception("intl_carry_rollover_failed")
         except Exception:  # noqa: BLE001
             _log.exception("intraday_to_carry_loop_failed")
         try:
