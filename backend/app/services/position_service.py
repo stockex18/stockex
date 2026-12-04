@@ -278,6 +278,27 @@ async def apply_fill(
     except Exception:  # pragma: no cover
         pass
 
+    # Same event to the user's own browser (user_ws forwards
+    # `user:{id}:positions`; UserWsBridge refetches positions on it). Without
+    # this a fill only reached the user's screen on the next poll — 3.5 s
+    # after an order's optimistic row, up to ~3.5 s after an SL / TP /
+    # stop-out close. Safe to refetch on: the trade, order and position are
+    # all saved by now (matching_engine inserts the trade before apply_fill).
+    try:
+        from app.core.redis_client import publish
+
+        await publish(
+            f"user:{user_id}:positions",
+            {
+                "type": "position_update",
+                "event": "fill",
+                "position_id": str(pos.id),
+                "status": pos.status.value,
+            },
+        )
+    except Exception:  # pragma: no cover
+        pass
+
     return pos
 
 
