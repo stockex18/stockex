@@ -107,6 +107,35 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
     return max(side, kite_side) if action == OrderAction.BUY else min(side, kite_side)
 
 
+#: How far the clicked button price may sit from our quote and still count.
+BUTTON_MAX_GAP = Decimal("0.01")  # 1 %
+
+
+def _button_price(
+    action: OrderAction,
+    expected: Decimal | None,
+    bid: Decimal | None,
+    ask: Decimal | None,
+    ours: Decimal | None,
+) -> Decimal | None:
+    """The price on the button the client clicked: the base of a MARKET fill
+    (operator, 7 Dec: "jo price button me chalta user click kare to wahi fill
+    ho"). Our quote can be a tick newer than the screen, so a BUY used to fill
+    below the button pressed. Fyers then moves it only in the broker's favour.
+
+    None (our quote is used) when it is missing, more than 1 % from ours, or
+    our book is gone (crossed / no bid-ask). Never better for the client than
+    the far side of our live book: a hand-edited price can't buy below the bid
+    or sell above the ask."""
+    if not expected or expected <= 0 or not ours or ours <= 0:
+        return None
+    if abs(expected - ours) / ours > BUTTON_MAX_GAP:
+        return None
+    if action == OrderAction.BUY:
+        return max(expected, bid) if bid and bid > 0 else None
+    return min(expected, ask) if ask and ask > 0 else None
+
+
 async def execute_market_order(
     order: Order,
     *,
@@ -201,10 +230,22 @@ async def execute_market_order(
         live_side = bid if (bid is not None and bid > 0) else None
     # The fresher market: Fyers' quote from the moment of placement, when it
     # is there and sane (see `_fyers_live_side`). Admin "Manual" prices below
-    # still win over it. Compared against our LTP when the bid/ask is gone
-    # (crossed / missing), so Fyers can't hand the client a better price then.
-    _fy = await _fyers_live_side(fyers_task, order.action, live_side or (ltp if ltp and ltp > 0 else None))
-    if _fy is not None:
+    # still win over it. Compared against the clicked button price when there
+    # is one (see `_button_price`), else ours, else our LTP when the bid/ask is
+    # gone, so Fyers can't hand the client a better price.
+    button = None
+    if (
+        order.order_type == OrderType.MARKET
+        and str(getattr(order, "close_reason", "") or "") not in ("SL_HIT", "TP_HIT")
+        and not (force_fill_price is not None and force_fill_price > 0)
+    ):
+        button = _button_price(order.action, expected_price, bid, ask, live_side)
+    _fy = await _fyers_live_side(
+        fyers_task, order.action, button or live_side or (ltp if ltp and ltp > 0 else None)
+    )
+    if button is not None:
+        live_side = _fy or button
+    elif _fy is not None:
         live_side = _fy
 
     # Admin "Manual" entry — an operator-supplied fill price that must be
@@ -229,7 +270,9 @@ async def execute_market_order(
                 # both ways: 28 Oct a SILVERM buy booked the screen's 196,603
                 # over a 196,530 ask (against the client); the other way, a
                 # stale or hand-edited screen price is a free 1 % for the
-                # client (about 1,200 a unit on gold). The live side decides.
+                # client (about 1,200 a unit on gold). The live side decides;
+                # since 7 Dec that is the clicked button price, bounded by our
+                # book and moved by Fyers only in the broker's favour (above).
                 # SL / TP closes keep their exact trigger (operator decision).
                 if order.order_type == OrderType.MARKET and str(
                     getattr(order, "close_reason", "") or ""

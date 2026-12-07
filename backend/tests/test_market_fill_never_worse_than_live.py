@@ -71,7 +71,7 @@ def test_a_crossed_or_far_off_fyers_quote_is_ignored():
 
 def test_a_market_order_fills_at_the_live_side_not_the_screen():
     src = inspect.getsource(me.execute_market_order)
-    assert "_fyers_live_side(fyers_task, order.action, live_side or (ltp" in src
+    assert "fyers_task, order.action, button or live_side or (ltp" in src
     i = src.index('not in ("SL_HIT", "TP_HIT") and live_side is not None:')
     assert "fill_price = live_side" in src[i : i + 120]
     assert "_never_worse_than_live" not in inspect.getsource(me)
@@ -91,3 +91,44 @@ def test_demo_accounts_get_the_fyers_price_too():
     gate = src[src.index("fyers_check = None") : src.index("fyers_price_check.start(instrument)")]
     assert "is_demo" not in gate
     assert "order_type == OrderType.MARKET and not is_amo and force_fill_price is None" in gate
+
+
+# 7 Dec (operator, SILVER27MARFUT video): "jo price button me chalta user click
+# kare to wahi fill ho". The fill starts from the clicked button price; our
+# quote is a tick newer than the screen and pulled a BUY below the button.
+B, S = OrderAction.BUY, OrderAction.SELL
+
+
+def test_the_button_price_is_the_base():
+    # Button BUY 161118; our book has since moved down to 161040 / 161090.
+    assert me._button_price(B, D("161118"), D("161040"), D("161090"), D("161090")) == D("161118")
+    assert me._button_price(S, D("161068"), D("161090"), D("161140"), D("161090")) == D("161068")
+
+
+def test_a_hand_edited_button_cant_beat_our_book():
+    # Can't buy below our bid or sell above our ask.
+    assert me._button_price(B, D("161000"), D("161040"), D("161090"), D("161090")) == D("161040")
+    assert me._button_price(S, D("161200"), D("161090"), D("161140"), D("161090")) == D("161140")
+
+
+def test_no_button_when_far_off_missing_or_the_book_is_gone():
+    assert me._button_price(B, D("163000"), D("161040"), D("161090"), D("161090")) is None  # >1 %
+    assert me._button_price(B, None, D("161040"), D("161090"), D("161090")) is None
+    assert me._button_price(B, D("161118"), None, None, None) is None  # crossed / no book
+
+
+def test_fyers_moves_the_button_only_in_the_brokers_favour():
+    # BUY button 161118: Fyers ask 161130 -> 161130; Fyers 161100 -> 161118.
+    assert side(B, D("161118"), D("161090"), D("161130")) == D("161130")
+    assert side(B, D("161118"), D("161060"), D("161100")) == D("161118")
+    # SELL button 161068: Fyers bid 161050 -> 161050; Fyers 161080 -> 161068.
+    assert side(S, D("161068"), D("161050"), D("161100")) == D("161050")
+    assert side(S, D("161068"), D("161080"), D("161120")) == D("161068")
+
+
+def test_sl_tp_and_manual_fills_skip_the_button():
+    src = inspect.getsource(me.execute_market_order)
+    i = src.index("button = None")
+    gate = src[i : src.index("button = _button_price(")]
+    assert '("SL_HIT", "TP_HIT")' in gate and "force_fill_price" in gate
+    assert "live_side = _fy or button" in src
