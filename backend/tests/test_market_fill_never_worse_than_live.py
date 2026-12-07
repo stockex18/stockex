@@ -81,3 +81,13 @@ def test_the_order_path_hands_the_fyers_quote_to_the_engine():
     from app.services import order_service
 
     assert "fyers_task=fyers_check" in inspect.getsource(order_service.place_order)
+
+
+def test_demo_accounts_get_the_fyers_price_too():
+    # 7 Dec: demo was skipped, so the broker-favour rule looked broken there.
+    from app.services import order_service
+
+    src = inspect.getsource(order_service.place_order)
+    gate = src[src.index("fyers_check = None") : src.index("fyers_price_check.start(instrument)")]
+    assert "is_demo" not in gate
+    assert "order_type == OrderType.MARKET and not is_amo and force_fill_price is None" in gate

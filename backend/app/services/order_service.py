@@ -502,17 +502,15 @@ async def place_order(
     t = _mark("validate", t)
 
     # Fyers price check (added at the client's request and suggestion) —
-    # snapshot Zerodha + Fyers NOW, at placement, in the
-    # background. Report-only: the order never waits for it and can never be
-    # rejected by it. Skipped for AMO (no live fill), demo accounts, and admin
-    # Manual orders (force_fill_price is a negotiated price, not the market).
+    # snapshot Zerodha + Fyers NOW, at placement, in the background. The
+    # market fill takes Fyers' price when it is in the broker's favour. Skipped
+    # for AMO (no live fill) and admin Manual orders (force_fill_price is a
+    # negotiated price, not the market). Demo accounts get it too (operator,
+    # 7 Dec: demo was skipped, so the rule looked broken when tested there).
+    # ponytail: demo shares the Fyers 45/min cap with real accounts; give demo
+    # its own lower cap if bursts ever leave real fills NOT_CHECKED.
     fyers_check = None
-    if (
-        order_type == OrderType.MARKET
-        and not is_amo
-        and force_fill_price is None
-        and not bool(getattr(user, "is_demo", False))
-    ):
+    if order_type == OrderType.MARKET and not is_amo and force_fill_price is None:
         from app.services import fyers_price_check
 
         fyers_check = fyers_price_check.start(instrument)
