@@ -37,6 +37,9 @@ class AuditAction(StrEnum):
     ORDER_CANCEL = "ORDER_CANCEL"
     ORDER_MODIFY = "ORDER_MODIFY"
     ORDER_REJECT = "ORDER_REJECT"
+    # User moved the stop-loss / target on an open position (shown in the
+    # user's Order history next to their orders).
+    SL_TP_UPDATE = "SL_TP_UPDATE"
     SQUAREOFF = "SQUAREOFF"
     SQUAREOFF_FORCE = "SQUAREOFF_FORCE"
     # Admin-side position lifecycle actions. Distinct enum members

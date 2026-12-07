@@ -3200,6 +3200,15 @@ async def delete_position(
                 "brokerage_refunded_inr": str(closing_brokerage if not is_open else _Decimal("0")),
                 "settlement_unwound_inr": str(booked_total if not is_open else _Decimal("0")),
                 "symbol": p.instrument.symbol,
+                # The row itself is gone after this, so the user's Order
+                # history reads the instrument and size from here.
+                "exchange": str(p.instrument.exchange),
+                "segment": p.instrument.segment,
+                "opened_side": str(getattr(p, "opened_side", None) or ""),
+                "opening_quantity": (
+                    p.opening_quantity if p.opening_quantity is not None else abs(p.quantity or 0)
+                ),
+                "lot_size": getattr(p.instrument, "lot_size", None),
                 "status_before_delete": p.status.value,
                 "open_force_delete": is_open,
                 "margin_released_inr": (
