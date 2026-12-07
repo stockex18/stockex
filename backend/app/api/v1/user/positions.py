@@ -26,6 +26,7 @@ from app.services import (
     order_service,
     position_service,
 )
+from app.utils.background import fire_and_forget
 from app.utils.decimal_utils import clean_qty, quantize_money, to_decimal
 
 router = APIRouter(prefix="/positions", tags=["user-positions"])
@@ -182,6 +183,39 @@ def _segment_market_label(segment_type: str | None) -> str:
     if seg.startswith("BSE"):
         return "BSE"
     return "NSE"
+
+
+def _sl_tp_snapshot(doc: Any) -> dict:
+    """Stop-loss / target of a position or fill, as strings (None when unset)."""
+    return {
+        "stop_loss": str(doc.stop_loss) if doc.stop_loss is not None else None,
+        "target": str(doc.target) if doc.target is not None else None,
+    }
+
+
+def _audit_sl_tp(
+    user: Any, p: Position, before: dict, after: dict, *, trade_id: Any = None
+) -> None:
+    """Record an SL / target change for the user's Order history. Fire-and-
+    forget: the save is already done, and an audit hiccup must never fail it."""
+    if before == after:
+        return
+    fire_and_forget(
+        audit_service.log_event(
+            action=AuditAction.SL_TP_UPDATE,
+            entity_type="Position",
+            entity_id=p.id,
+            actor_id=user.id,
+            target_user_id=user.id,
+            old_values=before,
+            new_values=after,
+            metadata={
+                "symbol": p.instrument.symbol,
+                "trade_id": str(trade_id) if trade_id else None,
+            },
+        ),
+        label="sl_tp_audit",
+    )
 
 
 def _parse_position_id(position_id: str) -> PydanticObjectId:
@@ -1042,6 +1076,7 @@ async def update_sl_tp(position_id: str, payload: dict, user: CurrentUser):
         # range safe — the enforcer's range check only fires once the day
         # moves BEYOND where it stood when the leg was set.
 
+    sl_tp_before = _sl_tp_snapshot(p)
     if "stop_loss" in payload:
         sl = payload["stop_loss"]
         p.stop_loss = (
@@ -1058,6 +1093,7 @@ async def update_sl_tp(position_id: str, payload: dict, user: CurrentUser):
         )
     await _stamp_bracket_ref(p)
     await p.save()
+    _audit_sl_tp(user, p, sl_tp_before, _sl_tp_snapshot(p))
     # One bracket over the whole position is the opposite of a bracket per
     # fill, so the fills' own legs come off. Both sets live would have the
     # enforcer firing twice for the same move.
@@ -2138,6 +2174,7 @@ async def update_active_trade_sl_tp(trade_id: str, payload: dict, user: CurrentU
     # A synthetic `pos-` row has no fill behind it, so it keeps writing to
     # the position; `t` is None on that branch.
     target_doc = t if t is not None else p
+    sl_tp_before = _sl_tp_snapshot(target_doc)
 
     if "stop_loss" in payload:
         sl = payload["stop_loss"]
@@ -2147,6 +2184,7 @@ async def update_active_trade_sl_tp(trade_id: str, payload: dict, user: CurrentU
         target_doc.target = Decimal128(str(tp)) if tp not in (None, "", 0, "0") else None
     await _stamp_bracket_ref(target_doc)
     await target_doc.save()
+    _audit_sl_tp(user, p, sl_tp_before, _sl_tp_snapshot(target_doc), trade_id=t.id if t else None)
 
     if t is not None:
         # The position and its fills must never both hold a leg, or the

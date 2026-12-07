@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { PageTourAuto } from "@/components/tour/PageTourAuto";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -412,8 +412,11 @@ export default function PositionsPage() {
   });
   // Order history (client, 4 Dec 2026): every order the user placed, newest
   // first, that is no longer working — Executed, Cancelled, Rejected — 50 at
-  // a time. Working orders stay on the Pending tab. Lazy (only while the tab
-  // is open) with a slow poll; history barely changes.
+  // a time. Working orders stay on the Pending tab. Since 7 Dec it also lists
+  // the changes in between (client: "modified, edited, deleted orders etc."):
+  // a pending order modified, an SL / target moved, a position the admin
+  // edited, reopened or deleted. Lazy (only while the tab is open) with a
+  // slow poll; history barely changes.
   const ORDER_PAGE = 50;
   const {
     data: historyPages,
@@ -421,21 +424,17 @@ export default function PositionsPage() {
     fetchNextPage: fetchMoreHistory,
     hasNextPage: hasMoreHistory,
     isFetchingNextPage: loadingMoreHistory,
-  } = useInfiniteQuery<any[]>({
+  } = useInfiniteQuery<{ items: any[]; next_before: string | null }>({
     queryKey: ["orders", "history"],
-    queryFn: ({ pageParam }) => OrderAPI.history(pageParam as number, ORDER_PAGE),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.length === ORDER_PAGE ? allPages.length * ORDER_PAGE : undefined,
+    queryFn: ({ pageParam }) => OrderAPI.history(pageParam as string | null, ORDER_PAGE),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
     refetchInterval: 15000,
     staleTime: 5000,
     enabled: tab === "orders",
   });
   const orderHistory = useMemo(
-    () =>
-      (historyPages?.pages.flat() ?? []).filter(
-        (o: any) => !["PENDING", "OPEN", "TRIGGERED"].includes(String(o?.status ?? "").toUpperCase()),
-      ),
+    () => historyPages?.pages.flatMap((p) => p.items) ?? [],
     [historyPages],
   );
 
@@ -1180,36 +1179,50 @@ export default function PositionsPage() {
 
   // Order-history columns: when first, then the order itself. "Reason" is
   // the rejection message, or why the system placed it (Stop Loss, Target,
-  // Stop-out …) — blank for an ordinary order the user placed.
+  // Stop-out …) — blank for an ordinary order the user placed. A change row
+  // (kind "event": modified, SL/TP moved, admin edit / reopen / delete)
+  // carries its own cells: what happened under Status, old → new under Reason.
   const orderHistoryCols: Column<any>[] = [
     {
       key: "created_at",
       header: "Time",
-      render: (r) => (
-        <span className="whitespace-nowrap font-tabular text-xs tabular-nums text-foreground">
-          {formatIST(r.executed_at ?? r.created_at, { withSeconds: true })}
-        </span>
-      ),
+      render: (r) => <OrderHistoryTime r={r} />,
     },
     ...orderCols
       .filter((c) => c.key !== "created_at" && c.key !== "reason")
-      .map((c) =>
-        c.key === "price"
-          ? {
-              ...c,
-              // Fill price, else the order's own limit / trigger; "—" for an
+      .map((c): Column<any> => {
+        const orderRender =
+          c.key === "price"
+            ? // Fill price, else the order's own limit / trigger; "—" for an
               // order that never had one (a rejected MARKET order).
-              render: (r: any) => {
+              (r: any) => {
                 const px = orderHistoryPrice(r);
                 return px > 0 ? formatPrice(px, r.segment, r.exchange) : "—";
-              },
-            }
-          : c,
-      ),
+              }
+            : c.key === "status"
+              ? (r: any) => (
+                  <span className="inline-flex flex-col items-start gap-0.5">
+                    <StatusPill status={r.status} />
+                    {r.cancelled_by === "ADMIN" && (
+                      <span className="text-[10px] text-muted-foreground">by admin</span>
+                    )}
+                  </span>
+                )
+              : c.render;
+        return {
+          ...c,
+          render: (r: any) =>
+            r.kind === "event"
+              ? historyEventCell(c.key, r)
+              : orderRender
+                ? orderRender(r)
+                : (r[c.key] ?? "—"),
+        };
+      }),
     {
       key: "reason",
       header: "Reason",
-      render: (r) => <OrderReason o={r} />,
+      render: (r) => (r.kind === "event" ? <EventChanges r={r} /> : <OrderReason o={r} />),
     },
   ];
 
@@ -3267,6 +3280,167 @@ function ActiveMobileCard({
 // ─────────────────────────────────────────────────────────────────
 // Pending-order mobile list + card + edit dialog
 // ─────────────────────────────────────────────────────────────────
+/** Order-history "Time": when the order was placed (the list's order), with
+ *  the fill time under it when a resting order filled later. */
+function OrderHistoryTime({ r }: { r: any }) {
+  const placed = r?.created_at;
+  const filled = r?.kind === "event" ? null : r?.executed_at;
+  const late =
+    filled && placed && new Date(filled).getTime() - new Date(placed).getTime() > 60_000;
+  return (
+    <span className="inline-flex flex-col whitespace-nowrap font-tabular text-xs tabular-nums text-foreground">
+      {formatIST(placed, { withSeconds: true })}
+      {late && (
+        <span className="text-[10px] text-muted-foreground">
+          filled {formatIST(filled, { withSeconds: true })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What a change row in the Order history is, and its chip colour. */
+const HISTORY_EVENT_META: Record<string, { label: string; cls: string }> = {
+  MODIFIED: { label: "Modified", cls: "bg-amber-500/10 text-amber-400 ring-amber-500/30" },
+  SL_TP: { label: "SL/TP changed", cls: "bg-blue-500/10 text-blue-400 ring-blue-500/30" },
+  EDITED: { label: "Edited", cls: "bg-amber-500/10 text-amber-400 ring-amber-500/30" },
+  REOPENED: { label: "Reopened", cls: "bg-blue-500/10 text-blue-400 ring-blue-500/30" },
+  DELETED: { label: "Deleted", cls: "bg-sell/10 text-sell ring-sell/30" },
+  APPROVED: { label: "Approved", cls: "bg-buy/10 text-buy ring-buy/30" },
+};
+
+function HistoryEventChip({ r }: { r: any }) {
+  const meta = HISTORY_EVENT_META[r?.event] ?? {
+    label: String(r?.event ?? "Changed"),
+    cls: "bg-muted/40 text-muted-foreground ring-border",
+  };
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span
+        className={cn(
+          "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ring-inset",
+          meta.cls,
+        )}
+      >
+        {meta.label}
+      </span>
+      <span className="text-[10px] text-muted-foreground">{r?.by === "ADMIN" ? "by admin" : "by you"}</span>
+    </span>
+  );
+}
+
+/** One desktop-table cell of a change row. */
+function historyEventCell(key: string, r: any): ReactNode {
+  switch (key) {
+    case "action":
+      return r.action ? <StatusPill status={r.action} /> : "—";
+    case "order_type":
+      return r.order_type ? <StatusPill status={r.order_type} /> : "—";
+    case "lots":
+      return r.lots != null ? fmtQty(r.lots) : "—";
+    case "price":
+      return "—";
+    case "status":
+      return <HistoryEventChip r={r} />;
+    default:
+      return r[key] ?? "—";
+  }
+}
+
+const CHANGE_LABEL: Record<string, string> = {
+  lots: "Lots",
+  price: "Price",
+  trigger_price: "Trigger",
+  stop_loss: "SL",
+  target: "Target",
+  avg_price: "Avg price",
+  close_price: "Close price",
+  quantity: "Qty",
+  opened_at: "Opened",
+  realized_pnl: "Realized P&L",
+  status: "Status",
+  fill_price: "Filled at",
+  realized_pnl_reversed: "P&L reversed",
+};
+// Money in rupees (P&L) rather than the contract's price format.
+const CHANGE_IS_INR = new Set(["realized_pnl", "realized_pnl_reversed"]);
+
+function changeValue(field: string, v: any, r: any): string {
+  if (v === null || v === undefined || v === "" || v === "None") return "—";
+  if (field === "opened_at") return formatIST(v, { withSeconds: true });
+  if (field === "status") return String(v);
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  if (field === "lots" || field === "quantity") return fmtQty(n);
+  // A price of 0 is "not set" (no trigger on a LIMIT, SL / target cleared).
+  if (n === 0 && !CHANGE_IS_INR.has(field)) return "—";
+  if (CHANGE_IS_INR.has(field)) return formatINR(n);
+  return formatPrice(n, r?.segment, r?.exchange);
+}
+
+/** "Price 100 → 105 · Lots 1 → 2" for a change row; a single value with no
+ *  "before" (approve fill price, P&L reversed) shows on its own. */
+function EventChanges({ r }: { r: any }) {
+  const parts = (r?.changes ?? [])
+    .filter((c: any) => CHANGE_LABEL[c.field])
+    .map((c: any) => {
+      const label = CHANGE_LABEL[c.field];
+      const nv = changeValue(c.field, c.new, r);
+      return c.old === null || c.old === undefined
+        ? `${label} ${nv}`
+        : `${label} ${changeValue(c.field, c.old, r)} → ${nv}`;
+    });
+  if (parts.length === 0) return <span className="text-muted-foreground/60 text-xs">—</span>;
+  return <span className="text-[11px] text-foreground/80">{parts.join(" · ")}</span>;
+}
+
+/** Phone card for a change row — same frame as the order cards. */
+function HistoryEventCard({ r }: { r: any }) {
+  const side = String(r?.action ?? "").toUpperCase();
+  return (
+    <li className="group relative overflow-hidden rounded-xl border border-border/70 bg-gradient-to-b from-card to-card/60 p-3.5 shadow-sm ring-1 ring-inset ring-white/5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {(side === "BUY" || side === "SELL") && (
+            <span
+              className={cn(
+                "rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ring-1 ring-inset",
+                side === "BUY" ? "bg-buy/10 text-buy ring-buy/30" : "bg-sell/10 text-sell ring-sell/30",
+              )}
+            >
+              {side}
+            </span>
+          )}
+          {r?.lots != null && (
+            <span className="font-tabular text-xs text-muted-foreground">
+              <span className="opacity-70">Lots</span>{" "}
+              <span className="font-semibold tabular-nums text-foreground/80">{fmtQty(r.lots)}</span>
+            </span>
+          )}
+          {r?.order_type && (
+            <span className="rounded-md border border-border/70 bg-muted/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {r.order_type}
+            </span>
+          )}
+        </div>
+        <HistoryEventChip r={r} />
+      </div>
+      <div className="mt-2 min-w-0">
+        <div className="truncate text-base font-bold leading-tight">{r?.symbol ?? "—"}</div>
+        <div className="mt-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+          {r?.exchange ?? r?.segment ?? "—"}
+          <span className="ml-2 font-tabular normal-case text-muted-foreground/80">
+            {formatIST(r?.created_at, { withSeconds: true })}
+          </span>
+        </div>
+      </div>
+      <div className="mt-2 border-t border-border/50 pt-2">
+        <EventChanges r={r} />
+      </div>
+    </li>
+  );
+}
+
 /** Fill price, else the order's limit / trigger price; 0 when it had none. */
 function orderHistoryPrice(o: any): number {
   const filled = Number(o?.average_price ?? 0);
@@ -3302,9 +3476,9 @@ function OrderHistoryMobileList({ rows, loading }: { rows: any[]; loading: boole
   }
   return (
     <ul className="space-y-3">
-      {rows.map((o) => (
-        <OrderHistoryCard key={o.id} o={o} />
-      ))}
+      {rows.map((o) =>
+        o.kind === "event" ? <HistoryEventCard key={o.id} r={o} /> : <OrderHistoryCard key={o.id} o={o} />,
+      )}
     </ul>
   );
 }
@@ -3356,6 +3530,7 @@ function OrderHistoryCard({ o }: { o: any }) {
           )}
         >
           {status || "—"}
+          {o?.cancelled_by === "ADMIN" && <span className="ml-1 normal-case opacity-80">by admin</span>}
         </span>
       </div>
       <div className="mt-2 flex items-start justify-between gap-3">

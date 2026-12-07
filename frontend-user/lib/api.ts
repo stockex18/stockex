@@ -552,10 +552,13 @@ export const SegmentSettingsAPI = {
 
 export const OrderAPI = {
   list: (status?: string) => unwrap<any[]>(api.get("/user/orders", { params: { status } })),
-  /** One page of the user's orders, newest first (every status) — the
-   *  Positions page "Order history" tab pages through it. */
-  history: (skip: number, limit = 50) =>
-    unwrap<any[]>(api.get("/user/orders", { params: { skip, limit } })),
+  /** One page of the Positions page "Order history": finished orders plus
+   *  the changes along the way (modified, SL/TP moved, admin edit / reopen /
+   *  delete), newest first. Pass the previous page's `next_before`. */
+  history: (before?: string | null, limit = 50) =>
+    unwrap<{ items: any[]; next_before: string | null }>(
+      api.get("/user/orders/history", { params: { before: before ?? undefined, limit } }),
+    ),
   detail: (id: string) => unwrap<any>(api.get(`/user/orders/${id}`)),
   place: (body: any) => unwrap<any>(api.post("/user/orders", body)),
   modify: (id: string, body: any) => unwrap<any>(api.put(`/user/orders/${id}`, body)),
