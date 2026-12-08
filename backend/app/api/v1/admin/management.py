@@ -846,8 +846,14 @@ async def sub_admin_report(sub_admin_id: str, admin: SuperAdmin):
 
 # ── Hierarchy: every admin → broker → sub-broker → user ──────────────
 @router.get("/hierarchy", response_model=APIResponse[dict])
-async def platform_hierarchy(admin: SuperAdmin, include_closed: bool = False):
+async def platform_hierarchy(admin: CurrentAdmin, include_closed: bool = False):
     """Whole-platform tree for the super-admin "Hierarchy" tab.
+
+    An ADMIN gets the same tab cut down to their own branch (client, 8 Dec
+    2026): their own row, the brokers / sub-brokers whose root broker is
+    theirs, and the users under them. Everyone else is dropped BEFORE any
+    wallet or P&L is read, so nothing outside the branch leaves the server.
+    Other roles (broker, sub-broker) get 403.
 
     Returns three FLAT lists (admins, brokers, users); the UI nests them.
     Every row carries its own wallet balance; user rows also carry P&L
@@ -868,6 +874,9 @@ async def platform_hierarchy(admin: SuperAdmin, include_closed: bool = False):
     from app.utils.decimal_utils import to_decimal
     from app.utils.time_utils import now_utc
 
+    if admin.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
+        raise HTTPException(status_code=403, detail="Only admins can view the hierarchy.")
+
     coll = User.get_motor_collection()
     status_q = {} if include_closed else {"status": {"$ne": UserStatus.CLOSED.value}}
     proj = {
@@ -881,6 +890,48 @@ async def platform_hierarchy(admin: SuperAdmin, include_closed: bool = False):
             {**status_q, "role": {"$ne": UserRole.SUPER_ADMIN.value}}, proj
         )
     ]
+
+    by_id = {d["_id"]: d for d in rows}
+    admin_ids = {d["_id"] for d in rows if d.get("role") == UserRole.ADMIN.value}
+
+    def _admin_of_broker(b: dict) -> PydanticObjectId | None:
+        # Walk up to the root broker (cycle-guarded) and take ITS admin.
+        seen: set = set()
+        cur = b
+        while cur.get("assigned_broker_id") and cur["_id"] not in seen:
+            seen.add(cur["_id"])
+            parent = by_id.get(cur["assigned_broker_id"])
+            if parent is None or parent.get("role") != UserRole.BROKER.value:
+                break
+            cur = parent
+        aid = cur.get("assigned_admin_id")
+        return aid if aid in admin_ids else None
+
+    broker_admin = {
+        d["_id"]: _admin_of_broker(d)
+        for d in rows
+        if d.get("role") == UserRole.BROKER.value
+    }
+
+    def _user_owner(d: dict) -> tuple:
+        """(broker_id, admin_id) a client hangs off — None when not resolvable."""
+        bid = d.get("assigned_broker_id")
+        if bid not in broker_admin:
+            bid = None
+        aid = broker_admin[bid] if bid else d.get("assigned_admin_id")
+        return bid, (aid if aid in admin_ids else None)
+
+    if admin.role == UserRole.ADMIN:
+        # Own branch only: this admin, their brokers, their users.
+        def _in_branch(d: dict) -> bool:
+            role = d.get("role")
+            if role == UserRole.ADMIN.value:
+                return d["_id"] == admin.id
+            if role == UserRole.BROKER.value:
+                return broker_admin.get(d["_id"]) == admin.id
+            return _user_owner(d)[1] == admin.id
+
+        rows = [d for d in rows if _in_branch(d)]
 
     # Wallet balances for every row in one pass.
     ids = [d["_id"] for d in rows]
@@ -984,28 +1035,6 @@ async def platform_hierarchy(admin: SuperAdmin, include_closed: bool = False):
             "credit_limit": _m(w.get("credit_limit")),
         }
 
-    by_id = {d["_id"]: d for d in rows}
-    admin_ids = {d["_id"] for d in rows if d.get("role") == UserRole.ADMIN.value}
-
-    def _admin_of_broker(b: dict) -> PydanticObjectId | None:
-        # Walk up to the root broker (cycle-guarded) and take ITS admin.
-        seen: set = set()
-        cur = b
-        while cur.get("assigned_broker_id") and cur["_id"] not in seen:
-            seen.add(cur["_id"])
-            parent = by_id.get(cur["assigned_broker_id"])
-            if parent is None or parent.get("role") != UserRole.BROKER.value:
-                break
-            cur = parent
-        aid = cur.get("assigned_admin_id")
-        return aid if aid in admin_ids else None
-
-    broker_admin = {
-        d["_id"]: _admin_of_broker(d)
-        for d in rows
-        if d.get("role") == UserRole.BROKER.value
-    }
-
     # An admin's NET = their wallets − what the super admin took from their
     # security (brokerage share, games) — the figure their own My Wallet shows,
     # so the super admin no longer sees a bigger number for the same admin
@@ -1029,12 +1058,7 @@ async def platform_hierarchy(admin: SuperAdmin, include_closed: bool = False):
                 }
             )
         else:
-            bid = d.get("assigned_broker_id")
-            if bid not in broker_admin:
-                bid = None
-            aid = broker_admin[bid] if bid else d.get("assigned_admin_id")
-            if aid not in admin_ids:
-                aid = None
+            bid, aid = _user_owner(d)
             p = pnl.get(d["_id"], {})
             realised = to_decimal(p.get("realised") or 0)
             unrealised = to_decimal(p.get("unrealised") or 0)
