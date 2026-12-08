@@ -124,12 +124,27 @@ def run(coro):
 # ── the text is the DLT template, with the code in it ────────────────
 def test_the_message_is_the_registered_template_with_only_the_code_filled_in():
     """Anything else and the carrier drops it while the API says success."""
-    assert sms.render_otp_message("123456") == "Your OTP code for verification is : 123456 CRTFUL"
+    assert sms.render_otp_message("123456") == "Your OTP to register with us is 123456stockex. Please do not share this OTP. Regards, Jain Super Bazar"
 
 
 def test_the_template_is_not_reflowed_or_trimmed():
-    assert "{#var#}" in settings.AQUASMS_OTP_TEMPLATE
-    assert settings.AQUASMS_OTP_TEMPLATE.count("{#var#}") == 1
+    """The client's final DLT text (8 Dec 2026): two slots side by side."""
+    assert settings.AQUASMS_OTP_TEMPLATE == "Your OTP to register with us is {#var#}{#var#}. Please do not share this OTP. Regards, Jain Super Bazar"
+    assert settings.SMS_SENDER_ID == "JSBTRN"
+
+
+def test_first_slot_is_the_code_second_is_the_name():
+    """Client: first {#var#} the OTP, the other one 'stockex'."""
+    assert settings.AQUASMS_OTP_NAME == "stockex"
+    msg = sms.render_otp_message("0427")
+    assert msg == "Your OTP to register with us is 0427stockex. Please do not share this OTP. Regards, Jain Super Bazar"
+    assert msg.count("0427") == 1
+    assert "{#var#}" not in msg
+
+
+def test_a_single_slot_template_still_gets_the_whole_code(monkeypatch):
+    monkeypatch.setattr(settings, "AQUASMS_OTP_TEMPLATE", "Code {#var#} X")
+    assert sms.render_otp_message("0427") == "Code 0427 X"
 
 
 # ── numbers ──────────────────────────────────────────────────────────
@@ -185,7 +200,7 @@ def test_the_request_is_exactly_the_client_approved_call(aqua, redis):
     assert q["smstype"] == "TRANS"
     assert q["sendername"] == "CRTFUL"
     assert q["numbers"] == "9876543296"
-    assert q["message"] == "Your OTP code for verification is : 654321 CRTFUL"
+    assert q["message"] == "Your OTP to register with us is 654321stockex. Please do not share this OTP. Regards, Jain Super Bazar"
     assert q["apikey"] == KEY
 
 
@@ -616,7 +631,7 @@ def test_leading_zeros_survive_because_the_code_is_text_not_a_number():
 
 
 def test_the_four_digit_code_fits_the_registered_dlt_text():
-    assert sms.render_otp_message("0427") == "Your OTP code for verification is : 0427 CRTFUL"
+    assert sms.render_otp_message("0427") == "Your OTP to register with us is 0427stockex. Please do not share this OTP. Regards, Jain Super Bazar"
 
 
 def test_the_screens_ask_for_four_digits_not_six():

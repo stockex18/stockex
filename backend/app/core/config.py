@@ -232,7 +232,7 @@ class Settings(BaseSettings):
     SMTP_TLS: bool = True
     SMS_PROVIDER: Literal["mock", "twilio", "msg91", "aquasms"] = "mock"
     SMS_API_KEY: SecretStr = Field(default=SecretStr(""))
-    SMS_SENDER_ID: str = "STPFX"
+    SMS_SENDER_ID: str = "JSBTRN"
 
     # ── AquaSMS — the OTP gateway ────────────────────────────────────
     # The client-approved call (4 Dec 2026) is AquaSMS's plain endpoint:
@@ -248,9 +248,16 @@ class Settings(BaseSettings):
     # call does not take them (the old /v2 call did).
     AQUASMS_PEID: str = ""
     AQUASMS_OTP_TEMPLATE_ID: str = ""
-    # `{#var#}` is where the code goes — exactly as registered on DLT,
-    # spaces and all. "Your OTP code for verification is : 123456 CRTFUL".
-    AQUASMS_OTP_TEMPLATE: str = "Your OTP code for verification is : {#var#} CRTFUL"
+    # Exactly as registered on DLT, spaces and all — the client's final text
+    # (8 Dec 2026, sender JSBTRN). It has TWO `{#var#}`: the first is the
+    # code, the second the name below (client: "first var OTP, other one
+    # stockex"), so it reads "...is 0427stockex. Please...".
+    AQUASMS_OTP_TEMPLATE: str = (
+        "Your OTP to register with us is {#var#}{#var#}. "
+        "Please do not share this OTP. Regards, Jain Super Bazar"
+    )
+    # What goes in every `{#var#}` after the first one.
+    AQUASMS_OTP_NAME: str = "stockex"
 
     # ── OTP policy ───────────────────────────────────────────────────
     #: Require a texted code to open an account. Off by default so shipping the

@@ -6,8 +6,10 @@ spelled out rather than left to be rediscovered.
 THE TEXT MUST MATCH THE TEMPLATE. An Indian OTP goes out on a DLT-registered
 template, and the carrier drops, silently, any message whose text does not match
 it — the API still says success and nothing is delivered. The registered body is
-"Your OTP code for verification is : {#var#} CRTFUL"; the code replaces
-`{#var#}` and nothing else about the sentence may change. The template, its id,
+"Your OTP to register with us is {#var#}{#var#}. Please do not share this OTP.
+Regards, Jain Super Bazar"; the code goes in the first `{#var#}`, the name
+(`AQUASMS_OTP_NAME`, "stockex") in the second, and nothing else about the
+sentence may change. The template, its id,
 the entity id and the sender all live in settings together because they only
 work together.
 
@@ -97,8 +99,11 @@ def mask(mobile: str) -> str:
 
 
 def render_otp_message(code: str) -> str:
-    """The registered DLT text with the code in place of `{#var#}`."""
-    return settings.AQUASMS_OTP_TEMPLATE.replace("{#var#}", str(code))
+    """The registered DLT text: the code in the first `{#var#}`, the name
+    (`AQUASMS_OTP_NAME`) in every one after it (client, 8 Dec 2026)."""
+    return settings.AQUASMS_OTP_TEMPLATE.replace("{#var#}", str(code), 1).replace(
+        "{#var#}", settings.AQUASMS_OTP_NAME
+    )
 
 
 def is_configured() -> bool:
