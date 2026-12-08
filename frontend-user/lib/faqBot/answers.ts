@@ -80,7 +80,7 @@ export const QAS: QA[] = [
   {
     id: "install",
     q: "How do I install the app?",
-    a: "Open stockex.in in your phone's browser and tap **Install app** at the top of the page, then follow the prompt to add StockEx to your home screen. It opens like a normal app after that. Only install StockEx from stockex.in — never from a file or link someone sends you.",
+    a: "Open stockex.live in your phone's browser and tap **Install app** at the top of the page, then follow the prompt to add StockEx to your home screen. It opens like a normal app after that. Only install StockEx from stockex.live — never from a file or link someone sends you.",
     keywords: ["install", "download", "app", "apk", "play store", "playstore", "mobile app", "android", "iphone", "ios"],
   },
   {
