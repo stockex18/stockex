@@ -61,6 +61,8 @@ export type AdminNavItem = {
    *  a demo signup is visible to the broker it chose and to the house, but
    *  not to that broker's owning admin. */
   superOrBrokerOnly?: boolean;
+  /** SUPER_ADMIN + ADMIN (not brokers): the admin sees only their own branch. */
+  superOrAdminOnly?: boolean;
   adminTierOnly?: boolean;
   hideForSuperAdmin?: boolean;
   /** Live red count next to the label (rendered by the sidebar + drawer). */
@@ -158,7 +160,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     title: "Management",
     items: [
       { href: "/management/sub-admins", label: "Admin Management", icon: Crown, superOnly: true },
-      { href: "/management/hierarchy", label: "Hierarchy", icon: Network, superOnly: true },
+      // Admins see it too, scoped to their own brokers and users (client, 8 Dec 2026).
+      { href: "/management/hierarchy", label: "Hierarchy", icon: Network, superOrAdminOnly: true },
       { href: "/demo", label: "Demo", icon: FlaskConical, superOrBrokerOnly: true },
       // Broker Management — sits right under Admin Management. Visible to the
       // SUPER-ADMIN too (they can create brokers directly in the platform pool),
@@ -214,6 +217,7 @@ export function filterAdminNav(
       if (it.adminTierOnly) return admin?.role === "ADMIN";
       if (it.superOnly) return isSuperAdmin(admin);
       if (it.superOrBrokerOnly) return isSuperAdmin(admin) || admin?.role === "BROKER";
+      if (it.superOrAdminOnly) return isSuperAdmin(admin) || admin?.role === "ADMIN";
       if (it.perm) {
         const effective =
           admin?.role === "BROKER" && it.brokerPerm ? it.brokerPerm : it.perm;

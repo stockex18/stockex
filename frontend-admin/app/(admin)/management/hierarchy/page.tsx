@@ -100,9 +100,11 @@ const KIND_STYLE: Record<Kind, string> = {
   USER: "bg-muted text-muted-foreground",
 };
 
-function detailHref(node: Node): string | null {
+function detailHref(node: Node, isSuper: boolean): string | null {
   if (!node.row) return null;
-  if (node.kind === "ADMIN") return `/management/sub-admins/${node.row.id}`;
+  // Admin Management is the super admin's page; an admin viewing their own
+  // branch has no page to open for their own row.
+  if (node.kind === "ADMIN") return isSuper ? `/management/sub-admins/${node.row.id}` : null;
   if (node.kind === "BROKER" || node.kind === "SUB_BROKER") return `/management/brokers/${node.row.id}`;
   return `/users/${node.row.id}`;
 }
@@ -213,6 +215,10 @@ function buildTree(
 
 export default function HierarchyPage() {
   const admin = useAdminAuthStore((s) => s.admin);
+  // The super admin sees every admin; an ADMIN gets their own branch only
+  // (the API cuts it down — client, 8 Dec 2026).
+  const isSuper = admin?.role === "SUPER_ADMIN";
+  const canView = isSuper || admin?.role === "ADMIN";
   const [q, setQ] = useState("");
   const [hideDemo, setHideDemo] = useState(false);
   const [includeGames, setIncludeGames] = useState(true);
@@ -221,7 +227,7 @@ export default function HierarchyPage() {
   const query = useQuery({
     queryKey: ["management", "hierarchy"],
     queryFn: () => ManagementAPI.hierarchy(),
-    enabled: admin?.role === "SUPER_ADMIN",
+    enabled: canView,
     refetchInterval: 15000,
   });
 
@@ -249,10 +255,10 @@ export default function HierarchyPage() {
     };
   }, [data, hideDemo, includeGames]);
 
-  if (admin?.role !== "SUPER_ADMIN") {
+  if (!canView) {
     return (
       <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
-        Only the super admin can view the hierarchy.
+        Only admins can view the hierarchy.
       </div>
     );
   }
@@ -283,12 +289,16 @@ export default function HierarchyPage() {
     <div className="space-y-4">
       <PageHeader
         title="Hierarchy"
-        description="Every admin, broker, sub-broker and user on the platform, with wallet balance and P&L. Wallet = all wallets (Main, NSE/BSE, MCX, Crypto, Forex, and Games when ticked), incl. blocked margin. Totals on admin / broker rows roll up everyone beneath them."
+        description={`${
+          isSuper
+            ? "Every admin, broker, sub-broker and user on the platform"
+            : "Your brokers, sub-brokers and users"
+        }, with wallet balance and P&L. Wallet = all wallets (Main, NSE/BSE, MCX, Crypto, Forex, and Games when ticked), incl. blocked margin. Totals on admin / broker rows roll up everyone beneath them.`}
       />
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${isSuper ? "lg:grid-cols-7" : "lg:grid-cols-6"}`}>
         {[
-          { label: "Admins", value: summary.admins },
+          ...(isSuper ? [{ label: "Admins", value: summary.admins }] : []),
           { label: "Brokers", value: summary.brokers },
           { label: "Sub-brokers", value: summary.subBrokers },
           { label: "Users", value: summary.users },
@@ -394,7 +404,7 @@ export default function HierarchyPage() {
               <tbody>
                 {rows.map(({ node, depth }) => {
                   const isUser = node.kind === "USER";
-                  const href = detailHref(node);
+                  const href = detailHref(node, isSuper);
                   const r = node.row;
                   const ur = isUser ? (r as UserRow) : null;
                   return (
