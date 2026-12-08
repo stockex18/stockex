@@ -6,8 +6,10 @@ spelled out rather than left to be rediscovered.
 THE TEXT MUST MATCH THE TEMPLATE. An Indian OTP goes out on a DLT-registered
 template, and the carrier drops, silently, any message whose text does not match
 it — the API still says success and nothing is delivered. The registered body is
-"Your OTP code for verification is : {#var#} CRTFUL"; the code replaces
-`{#var#}` and nothing else about the sentence may change. The template, its id,
+"Your OTP to register with us is {#var#}{#var#}. Please do not share this OTP.
+Regards, Jain Super Bazar"; the code goes in the first `{#var#}`, the name
+(`AQUASMS_OTP_NAME`, " stockex", with a space) in the second, and nothing
+else about the sentence may change. The template, its id,
 the entity id and the sender all live in settings together because they only
 work together.
 
@@ -97,17 +99,25 @@ def mask(mobile: str) -> str:
 
 
 def render_otp_message(code: str) -> str:
-    """The registered DLT text with the code in place of `{#var#}`."""
-    return settings.AQUASMS_OTP_TEMPLATE.replace("{#var#}", str(code))
+    """The registered DLT text: the code in the first `{#var#}`, the name
+    (`AQUASMS_OTP_NAME`) in every one after it (client, 8 Dec 2026).
+
+    The two slots sit side by side ("...is {#var#}{#var#}. Please..."), so the
+    name carries a leading space or the SMS reads "0427stockex" (client: put a
+    space between the words). Added here rather than kept in the setting,
+    because a .env loader may trim a value's leading space."""
+    name = " " + settings.AQUASMS_OTP_NAME.strip()
+    return settings.AQUASMS_OTP_TEMPLATE.replace("{#var#}", str(code), 1).replace(
+        "{#var#}", name
+    )
 
 
 def is_configured() -> bool:
     if settings.SMS_PROVIDER == "aquasms":
+        # The approved /sendSMS call needs only these three (plus the text).
         return bool(
             settings.AQUASMS_USERNAME
             and settings.SMS_API_KEY.get_secret_value()
-            and settings.AQUASMS_PEID
-            and settings.AQUASMS_OTP_TEMPLATE_ID
             and settings.SMS_SENDER_ID
         )
     return settings.SMS_PROVIDER == "mock"
@@ -213,17 +223,16 @@ async def send_otp(mobile: str, code: str) -> None:
     if not is_configured():
         raise SmsError("AquaSMS is not fully configured")
 
+    # Exactly the client-approved call (4 Dec 2026): these six fields, no more.
     params = {
         "username": settings.AQUASMS_USERNAME,
-        "apikey": settings.SMS_API_KEY.get_secret_value(),
         "message": message,
         "sendername": settings.SMS_SENDER_ID,
         "smstype": "TRANS",
         "numbers": n,
-        "peid": settings.AQUASMS_PEID,
-        "templateid": settings.AQUASMS_OTP_TEMPLATE_ID,
+        "apikey": settings.SMS_API_KEY.get_secret_value(),
     }
-    url = settings.AQUASMS_BASE_URL.rstrip("/") + "/v2/sendSMS"
+    url = settings.AQUASMS_BASE_URL.rstrip("/") + "/" + settings.AQUASMS_SEND_PATH.lstrip("/")
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             resp = await c.get(url, params=params)

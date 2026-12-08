@@ -232,22 +232,33 @@ class Settings(BaseSettings):
     SMTP_TLS: bool = True
     SMS_PROVIDER: Literal["mock", "twilio", "msg91", "aquasms"] = "mock"
     SMS_API_KEY: SecretStr = Field(default=SecretStr(""))
-    SMS_SENDER_ID: str = "STPFX"
+    SMS_SENDER_ID: str = "JSBTRN"
 
-    # ── AquaSMS (DLT) — the OTP gateway ──────────────────────────────
-    # An Indian OTP SMS has to go out on a registered DLT template, and the
-    # operator rejects, silently, any message whose text does not match that
-    # template. So the template id, the entity id (PEID), the sender and the
-    # template BODY all live here together: change one and the others have to
-    # be changed with it. Used when SMS_PROVIDER=aquasms.
+    # ── AquaSMS — the OTP gateway ────────────────────────────────────
+    # The client-approved call (4 Dec 2026) is AquaSMS's plain endpoint:
+    #   /sendSMS?username&message&sendername&smstype=TRANS&numbers&apikey
+    # — those six fields and nothing else. The message text must still match
+    # the text registered for the sender word for word, or the operator drops
+    # it silently. Used when SMS_PROVIDER=aquasms.
     AQUASMS_BASE_URL: str = "https://login.aquasms.com"
+    AQUASMS_SEND_PATH: str = "/sendSMS"
     AQUASMS_USERNAME: str = ""
     # `SMS_API_KEY` above is the key. Not duplicated.
+    # DLT entity / template ids — kept for the record, NOT sent: the approved
+    # call does not take them (the old /v2 call did).
     AQUASMS_PEID: str = ""
     AQUASMS_OTP_TEMPLATE_ID: str = ""
-    # `{#var#}` is where the code goes — exactly as registered on DLT,
-    # spaces and all. "Your OTP code for verification is : 123456 CRTFUL".
-    AQUASMS_OTP_TEMPLATE: str = "Your OTP code for verification is : {#var#} CRTFUL"
+    # Exactly as registered on DLT, spaces and all — the client's final text
+    # (8 Dec 2026, sender JSBTRN). It has TWO `{#var#}`: the first is the
+    # code, the second the name below (client: "first var OTP, other one
+    # stockex"), so it reads "...is 0427 stockex. Please..." (the space is
+    # added by sms_service.render_otp_message).
+    AQUASMS_OTP_TEMPLATE: str = (
+        "Your OTP to register with us is {#var#}{#var#}. "
+        "Please do not share this OTP. Regards, Jain Super Bazar"
+    )
+    # What goes in every `{#var#}` after the first one (a space is put before it).
+    AQUASMS_OTP_NAME: str = "stockex"
 
     # ── OTP policy ───────────────────────────────────────────────────
     #: Require a texted code to open an account. Off by default so shipping the
