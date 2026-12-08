@@ -25,7 +25,10 @@ router = APIRouter(prefix="/zerodha", tags=["admin-zerodha"])
 def _admin_redirect(suffix: str) -> str:
     """Build the post-OAuth admin SPA URL using the configured admin origin
     so a localhost-only dev setup and a deployed admin both work."""
-    base = (app_settings.CORS_ADMIN_ORIGIN or "http://localhost:3001").rstrip("/")
+    # CORS_ADMIN_ORIGIN may list several origins (old + new domain); the
+    # first is the canonical admin app, as in brokers.py / management.py.
+    first = (app_settings.CORS_ADMIN_ORIGIN or "").split(",")[0].strip()
+    base = (first or "http://localhost:3001").rstrip("/")
     return f"{base}/zerodha{suffix}"
 
 
