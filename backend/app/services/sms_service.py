@@ -8,8 +8,8 @@ template, and the carrier drops, silently, any message whose text does not match
 it — the API still says success and nothing is delivered. The registered body is
 "Your OTP to register with us is {#var#}{#var#}. Please do not share this OTP.
 Regards, Jain Super Bazar"; the code goes in the first `{#var#}`, the name
-(`AQUASMS_OTP_NAME`, "stockex") in the second, and nothing else about the
-sentence may change. The template, its id,
+(`AQUASMS_OTP_NAME`, " stockex", with a space) in the second, and nothing
+else about the sentence may change. The template, its id,
 the entity id and the sender all live in settings together because they only
 work together.
 
@@ -100,9 +100,15 @@ def mask(mobile: str) -> str:
 
 def render_otp_message(code: str) -> str:
     """The registered DLT text: the code in the first `{#var#}`, the name
-    (`AQUASMS_OTP_NAME`) in every one after it (client, 8 Dec 2026)."""
+    (`AQUASMS_OTP_NAME`) in every one after it (client, 8 Dec 2026).
+
+    The two slots sit side by side ("...is {#var#}{#var#}. Please..."), so the
+    name carries a leading space or the SMS reads "0427stockex" (client: put a
+    space between the words). Added here rather than kept in the setting,
+    because a .env loader may trim a value's leading space."""
+    name = " " + settings.AQUASMS_OTP_NAME.strip()
     return settings.AQUASMS_OTP_TEMPLATE.replace("{#var#}", str(code), 1).replace(
-        "{#var#}", settings.AQUASMS_OTP_NAME
+        "{#var#}", name
     )
 
 

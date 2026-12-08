@@ -251,12 +251,13 @@ class Settings(BaseSettings):
     # Exactly as registered on DLT, spaces and all — the client's final text
     # (8 Dec 2026, sender JSBTRN). It has TWO `{#var#}`: the first is the
     # code, the second the name below (client: "first var OTP, other one
-    # stockex"), so it reads "...is 0427stockex. Please...".
+    # stockex"), so it reads "...is 0427 stockex. Please..." (the space is
+    # added by sms_service.render_otp_message).
     AQUASMS_OTP_TEMPLATE: str = (
         "Your OTP to register with us is {#var#}{#var#}. "
         "Please do not share this OTP. Regards, Jain Super Bazar"
     )
-    # What goes in every `{#var#}` after the first one.
+    # What goes in every `{#var#}` after the first one (a space is put before it).
     AQUASMS_OTP_NAME: str = "stockex"
 
     # ── OTP policy ───────────────────────────────────────────────────
