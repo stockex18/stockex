@@ -13,12 +13,12 @@ from app.core.redis_client import get_redis
 
 OtpPurpose = Literal["register", "login", "reset_password", "withdrawal", "lead", "marketing_bot"]
 OTP_TTL_SEC = 300  # 5 minutes
-# Four digits, as the operator asked for. That is 10,000 possibilities rather
-# than a million, so the limits around it matter more than they did: five
-# guesses per code, a fresh code only once a minute per number, and five
-# codes an hour (see sms_service). Worth a hard lockout across codes if
-# password reset ever becomes a target.
-OTP_LENGTH = 4
+# Five digits: the client's DLT text (9 Dec 2026) says "Your 5 digit
+# verification code" (it was four before). 100,000 possibilities, so the
+# limits around it still matter: five guesses per code, a fresh code only
+# once a minute per number, and five codes an hour (see sms_service). Worth a
+# hard lockout across codes if password reset ever becomes a target.
+OTP_LENGTH = 5
 MAX_ATTEMPTS = 5
 
 

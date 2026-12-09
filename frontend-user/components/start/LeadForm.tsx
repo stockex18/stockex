@@ -133,7 +133,11 @@ export function LeadForm({ tags, compact = false }: { tags: LeadTags; compact?: 
     }
     setBusy(true);
     try {
-      const res = await api.post<ApiResponse<{ sent: boolean }>>("/leads/otp", { mobile: mobile10 });
+      // The name is already on the form: the SMS says "Dear <name>,".
+      const res = await api.post<ApiResponse<{ sent: boolean }>>("/leads/otp", {
+        mobile: mobile10,
+        full_name: name.trim() || undefined,
+      });
       setNotice(res.data?.message || "Code sent");
       setStep("code");
       setCode("");
@@ -345,7 +349,7 @@ export function LeadForm({ tags, compact = false }: { tags: LeadTags; compact?: 
           <input
             id={`${idp}-code`}
             className="sx-input text-center text-lg tracking-[0.5em]"
-            placeholder="••••"
+            placeholder="•••••"
             inputMode="numeric"
             autoComplete="one-time-code"
             value={code}

@@ -122,6 +122,8 @@ class RegisterRequest(BaseModel):
 class OtpRequest(BaseModel):
     identifier: str = Field(description="email or mobile")
     purpose: str = Field(description="register / login / reset_password / withdrawal")
+    # Signup only: the name typed on the form, for "Dear <name>," in the SMS.
+    name: str | None = Field(default=None, max_length=128)
 
 
 class OtpVerifyRequest(BaseModel):

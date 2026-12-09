@@ -403,7 +403,7 @@ async def request_otp(payload: OtpRequest):
             )
         code = await issue_otp("register", mobile)
         try:
-            await sms_service.send_otp(mobile, code)
+            await sms_service.send_otp(mobile, code, payload.name)
         except sms_service.SmsThrottled as e:
             raise ValidationFailedError(str(e)) from e
         except sms_service.SmsError as e:
@@ -471,7 +471,7 @@ async def forgot_password(payload: ForgotPasswordRequest):
         # error that only happens for REAL accounts would be a way to find out
         # which numbers are registered; the operator sees them in the log.
         try:
-            await sms_service.send_otp(user.mobile, code)
+            await sms_service.send_otp(user.mobile, code, getattr(user, "full_name", None))
         except sms_service.SmsThrottled:
             logger.info("reset_otp_throttled user=%s", user.id)
         except sms_service.SmsError:

@@ -364,10 +364,11 @@ export const AuthAPI = {
     unwrap<SignupAdminOption[]>(
       api.get("/user/auth/signup-admins", { params: { q: q || undefined, limit: 50 } }),
     ),
-  /** Text a signup code to `mobile`. */
-  requestSignupOtp: (mobile: string) =>
+  /** Text a signup code to `mobile`. `name` is the one typed on the form,
+   *  for "Dear <name>," in the SMS ("Customer" when blank). */
+  requestSignupOtp: (mobile: string, name?: string) =>
     unwrap<{ message?: string }>(
-      api.post("/user/auth/otp/request", { identifier: mobile, purpose: "register" }),
+      api.post("/user/auth/otp/request", { identifier: mobile, purpose: "register", name: name?.trim() || undefined }),
     ),
   logout: (refresh_token?: string) => unwrap(api.post("/user/auth/logout", { refresh_token })),
   refresh: (refresh_token: string) => unwrap<TokenPair>(api.post("/user/auth/refresh", { refresh_token })),

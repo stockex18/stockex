@@ -124,35 +124,66 @@ def run(coro):
 # ── the text is the DLT template, with the code in it ────────────────
 def test_the_message_is_the_registered_template_with_only_the_code_filled_in():
     """Anything else and the carrier drops it while the API says success."""
-    assert sms.render_otp_message("123456") == "Your OTP to register with us is 123456 stockex. Please do not share this OTP. Regards, Jain Super Bazar"
+    assert sms.render_otp_message("48213") == "Dear Customer, Your 5 digit verification code:48213. Please enter the code to verify your mobile number. -PAYPAF"
 
 
 def test_the_template_is_not_reflowed_or_trimmed():
-    """The client's final DLT text (8 Dec 2026): two slots side by side."""
-    assert settings.AQUASMS_OTP_TEMPLATE == "Your OTP to register with us is {#var#}{#var#}. Please do not share this OTP. Regards, Jain Super Bazar"
-    assert settings.SMS_SENDER_ID == "JSBTRN"
+    """The client's DLT text (9 Dec 2026): name first, then the code."""
+    assert settings.AQUASMS_OTP_TEMPLATE == (
+        "Dear {#var#}, Your 5 digit verification code:{#var#}. "
+        "Please enter the code to verify your mobile number. -PAYPAF"
+    )
+    assert settings.SMS_SENDER_ID == "PAYPAF"
+    assert settings.AQUASMS_OTP_CODE_SLOT == 2
 
 
-def test_first_slot_is_the_code_second_is_the_name():
-    """Client: first {#var#} the OTP, the other one 'stockex'."""
-    assert settings.AQUASMS_OTP_NAME == "stockex"
-    msg = sms.render_otp_message("0427")
-    assert msg == "Your OTP to register with us is 0427 stockex. Please do not share this OTP. Regards, Jain Super Bazar"
-    assert msg.count("0427") == 1
+def test_first_slot_is_the_name_second_is_the_code():
+    """Client: the person's name, else "Customer"."""
+    assert settings.AQUASMS_OTP_NAME == "Customer"
+    assert sms.render_otp_message("04271", "Rahul Kumar") == "Dear Rahul Kumar, Your 5 digit verification code:04271. Please enter the code to verify your mobile number. -PAYPAF"
+    msg = sms.render_otp_message("04271")
+    assert msg == "Dear Customer, Your 5 digit verification code:04271. Please enter the code to verify your mobile number. -PAYPAF"
+    assert msg.count("04271") == 1
     assert "{#var#}" not in msg
 
 
-def test_there_is_a_space_between_the_code_and_the_name(monkeypatch):
-    """Client: put a space between the words. Survives a trimmed or padded
-    .env value too."""
-    for value in ("stockex", " stockex", "stockex "):
-        monkeypatch.setattr(settings, "AQUASMS_OTP_NAME", value)
-        assert " is 0427 stockex. " in sms.render_otp_message("0427")
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        ("  rahul   kumar ", "rahul kumar"),
+        ("Ana_Maria", "Ana Maria"),
+        ("O'Brien-Smith Jr.", "O'Brien-Smith Jr."),
+        ("Rahul{#var#}<x>", "Rahul var x"),
+        ("Venkata Subramanian Lakshminarayanan Iyer", "Venkata Subramanian"),
+        ("", "Customer"),
+        ("   ", "Customer"),
+        ("@@@", "Customer"),
+        (None, "Customer"),
+    ],
+)
+def test_the_name_is_tidied_and_fits_a_dlt_variable(raw, shown):
+    """A DLT variable holds 30 characters; odd characters and a stray
+    `{#var#}` in a typed name must not reach the SMS."""
+    out = sms.render_otp_message("04271", raw)
+    assert out == "Dear " + shown + ", Your 5 digit verification code:04271. Please enter the code to verify your mobile number. -PAYPAF"
+    assert len(shown) <= 30
+
+
+def test_the_fallback_name_is_a_setting(monkeypatch):
+    monkeypatch.setattr(settings, "AQUASMS_OTP_NAME", "Trader")
+    assert sms.render_otp_message("04271").startswith("Dear Trader, ")
+
+
+def test_the_code_slot_is_a_setting(monkeypatch):
+    monkeypatch.setattr(settings, "AQUASMS_OTP_TEMPLATE", "{#var#} is your code, {#var#}")
+    monkeypatch.setattr(settings, "AQUASMS_OTP_CODE_SLOT", 1)
+    assert sms.render_otp_message("04271", "Asha") == "04271 is your code, Asha"
 
 
 def test_a_single_slot_template_still_gets_the_whole_code(monkeypatch):
     monkeypatch.setattr(settings, "AQUASMS_OTP_TEMPLATE", "Code {#var#} X")
-    assert sms.render_otp_message("0427") == "Code 0427 X"
+    monkeypatch.setattr(settings, "AQUASMS_OTP_CODE_SLOT", 1)
+    assert sms.render_otp_message("04271") == "Code 04271 X"
 
 
 # ── numbers ──────────────────────────────────────────────────────────
@@ -208,7 +239,7 @@ def test_the_request_is_exactly_the_client_approved_call(aqua, redis):
     assert q["smstype"] == "TRANS"
     assert q["sendername"] == "CRTFUL"
     assert q["numbers"] == "9876543296"
-    assert q["message"] == "Your OTP to register with us is 654321 stockex. Please do not share this OTP. Regards, Jain Super Bazar"
+    assert q["message"] == "Dear Customer, Your 5 digit verification code:654321. Please enter the code to verify your mobile number. -PAYPAF"
     assert q["apikey"] == KEY
 
 
@@ -307,14 +338,15 @@ def test_the_platform_has_a_daily_ceiling_whoever_is_asking(aqua, redis, monkeyp
 # ── /otp/request ─────────────────────────────────────────────────────
 @pytest.fixture
 def spies(monkeypatch):
-    calls = {"issue": [], "send": [], "verify": []}
+    calls = {"issue": [], "send": [], "verify": [], "name": []}
 
     async def issue(purpose, ident, **kw):
         calls["issue"].append((purpose, ident))
         return "246810"
 
-    async def send(mobile, code):
+    async def send(mobile, code, name=None):
         calls["send"].append((mobile, code))
+        calls["name"].append(name)
 
     async def verify(purpose, ident, code):
         calls["verify"].append((purpose, ident, code))
@@ -358,7 +390,7 @@ def test_an_already_registered_mobile_is_not_texted(spies, monkeypatch):
 def test_a_throttled_signup_asks_the_user_to_wait(spies, monkeypatch):
     _free_mobile(monkeypatch)
 
-    async def throttled(mobile, code):
+    async def throttled(mobile, code, name=None):
         raise sms.SmsThrottled("Please wait 30 seconds before asking for another code.", 30)
 
     monkeypatch.setattr(sms, "send_otp", throttled)
@@ -371,7 +403,7 @@ def test_a_gateway_failure_on_signup_is_said_not_hidden_and_leaks_no_detail(spie
     for one that is not is the worst possible answer."""
     _free_mobile(monkeypatch)
 
-    async def down(mobile, code):
+    async def down(mobile, code, name=None):
         raise sms.SmsError("INVALID_KEY sk-secret")
 
     monkeypatch.setattr(sms, "send_otp", down)
@@ -408,6 +440,7 @@ class _U:
     email = "a@b.c"
     mobile = "9876543296"
     id = "u1"
+    full_name = "Asha Verma"
 
 
 def test_forgot_password_now_actually_sends_the_code(spies, monkeypatch):
@@ -415,6 +448,8 @@ def test_forgot_password_now_actually_sends_the_code(spies, monkeypatch):
     run(api.forgot_password(ForgotPasswordRequest(identifier="9876543296")))
     assert spies["issue"] == [("reset_password", "a@b.c")]
     assert spies["send"] == [("9876543296", "246810")]
+    # "Dear Asha Verma," - the account's own name (client, 9 Dec 2026).
+    assert spies["name"] == ["Asha Verma"]
 
 
 def test_the_code_goes_to_the_number_on_file_not_one_the_caller_chose(spies, monkeypatch):
@@ -439,7 +474,7 @@ def test_a_failure_for_a_real_account_looks_like_a_success_to_the_caller(spies, 
     it would be a way to find out which numbers are registered."""
     _user(monkeypatch, _U())
 
-    async def boom(mobile, code):
+    async def boom(mobile, code, name=None):
         raise exc
 
     monkeypatch.setattr(sms, "send_otp", boom)
@@ -589,10 +624,10 @@ def test_changing_the_number_throws_the_old_code_away():
     assert 'form.setValue("otp", "")' in s
 
 
-def test_signup_is_blocked_client_side_until_a_code_was_sent_and_is_six_digits():
+def test_signup_is_blocked_client_side_until_a_code_was_sent_and_is_five_digits():
     s = _fe("app", "(auth)", "register", "page.tsx")
     assert "Send a verification code to this mobile first" in s
-    assert "Enter the 4-digit code from the SMS" in s
+    assert "Enter the 5-digit code from the SMS" in s
 
 
 def test_the_code_is_sent_with_the_signup_only_when_it_is_asked_for():
@@ -619,35 +654,39 @@ def test_forgot_password_says_the_code_arrives_by_sms():
     assert "texted to your registered mobile" in s
 
 
-# ── four digits ──────────────────────────────────────────────────────
-def test_a_code_is_four_digits_and_only_digits():
+# ── five digits ──────────────────────────────────────────────────────
+def test_a_code_is_five_digits_and_only_digits():
+    """The DLT text says "Your 5 digit verification code" (9 Dec 2026)."""
     from app.utils.otp import OTP_LENGTH, generate_otp
 
-    assert OTP_LENGTH == 4
+    assert OTP_LENGTH == 5
     for _ in range(300):
         c = generate_otp()
-        assert len(c) == 4 and c.isdigit()
+        assert len(c) == 5 and c.isdigit()
 
 
 def test_leading_zeros_survive_because_the_code_is_text_not_a_number():
-    """0042 must stay 0042 all the way to the SMS, or 1 in 10 codes is wrong."""
+    """00427 must stay 00427 all the way to the SMS, or 1 in 10 codes is wrong."""
     from app.utils.otp import generate_otp
 
     seen = {generate_otp() for _ in range(3000)}
     assert any(c.startswith("0") for c in seen)
-    assert all(len(c) == 4 for c in seen)
+    assert all(len(c) == 5 for c in seen)
 
 
-def test_the_four_digit_code_fits_the_registered_dlt_text():
-    assert sms.render_otp_message("0427") == "Your OTP to register with us is 0427 stockex. Please do not share this OTP. Regards, Jain Super Bazar"
+def test_the_five_digit_code_fits_the_registered_dlt_text():
+    assert sms.render_otp_message("04271") == "Dear Customer, Your 5 digit verification code:04271. Please enter the code to verify your mobile number. -PAYPAF"
 
 
-def test_the_screens_ask_for_four_digits_not_six():
+def test_the_screens_ask_for_five_digits():
     reg = _fe("app", "(auth)", "register", "page.tsx")
-    assert "maxLength={4}" in reg and "4-digit code" in reg
-    assert r"/^\d{4}$/" in reg
+    assert "maxLength={5}" in reg and "5-digit code" in reg
+    assert r"/^\d{5}$/" in reg
     forgot = _fe("app", "(auth)", "forgot-password", "page.tsx")
-    assert "maxLength={4}" in forgot and "Enter 4-digit code" in forgot
+    assert "maxLength={5}" in forgot and "Enter 5-digit code" in forgot
+    bot = _fe("components", "landing", "FaqBot.tsx")
+    assert r"/^\d{5}$/" in bot and "5-digit code" in bot and "code.length !== 5" in bot
+    assert "4-digit" not in reg + forgot + bot
 
 
 def test_the_authenticator_app_codes_stay_six_digits():
@@ -675,3 +714,25 @@ def test_the_eye_does_not_sit_on_top_of_the_text():
 def test_the_browser_is_told_it_is_choosing_a_new_password():
     s = _fe("app", "(auth)", "forgot-password", "page.tsx")
     assert 'autoComplete="new-password"' in s
+
+
+# ── "Dear <name>," ───────────────────────────────────────────────────
+def test_signup_sms_greets_the_name_typed_on_the_form(spies, monkeypatch):
+    _free_mobile(monkeypatch)
+    run(api.request_otp(OtpRequest(identifier="9876543296", purpose="register", name="Rahul Kumar")))
+    assert spies["name"] == ["Rahul Kumar"]
+
+
+def test_signup_without_a_name_still_sends(spies, monkeypatch):
+    """Older app builds don't send one; the SMS says "Dear Customer,"."""
+    _free_mobile(monkeypatch)
+    run(api.request_otp(OtpRequest(identifier="9876543296", purpose="register")))
+    assert spies["name"] == [None]
+
+
+def test_the_signup_form_sends_its_name_with_the_otp_request():
+    api_ts = _fe("lib", "api.ts")
+    assert 'purpose: "register", name' in api_ts
+    reg = _fe("app", "(auth)", "register", "page.tsx")
+    assert 'AuthAPI.requestSignupOtp(mobileVal, form.getValues("full_name"))' in reg
+

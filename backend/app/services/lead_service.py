@@ -121,12 +121,13 @@ def clean_question(v: str | None) -> str:
     return t[:QUESTION_MAX]
 
 
-async def send_code(mobile: str) -> str:
-    """Text a verification code. Returns the message to show the visitor."""
+async def send_code(mobile: str, name: str | None = None) -> str:
+    """Text a verification code, greeting `name`. Returns the message to show
+    the visitor."""
     m = clean_mobile(mobile)
     code = await issue_otp(_OTP_PURPOSE, m)
     try:
-        await sms_service.send_otp(m, code)
+        await sms_service.send_otp(m, code, name)
     except sms_service.SmsThrottled as e:
         raise ValidationFailedError(str(e)) from e
     except sms_service.SmsError as e:

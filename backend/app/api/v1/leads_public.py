@@ -35,6 +35,8 @@ _THANKS = "Thank you! Our team will call you shortly."
 
 class LeadOtpRequest(BaseModel):
     mobile: str = Field(max_length=20)
+    # The name already typed on the form, for "Dear <name>," in the SMS.
+    full_name: str | None = Field(default=None, max_length=120)
 
 
 class LeadSubmit(BaseModel):
@@ -60,7 +62,7 @@ class LeadSubmit(BaseModel):
 
 @router.post("/otp", response_model=APIResponse[dict], dependencies=[rate_limit("auth")])
 async def request_lead_otp(payload: LeadOtpRequest):
-    msg = await lead_service.send_code(payload.mobile)
+    msg = await lead_service.send_code(payload.mobile, payload.full_name)
     return APIResponse(data={"sent": True}, message=msg)
 
 

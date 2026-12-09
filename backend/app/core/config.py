@@ -232,7 +232,7 @@ class Settings(BaseSettings):
     SMTP_TLS: bool = True
     SMS_PROVIDER: Literal["mock", "twilio", "msg91", "aquasms"] = "mock"
     SMS_API_KEY: SecretStr = Field(default=SecretStr(""))
-    SMS_SENDER_ID: str = "JSBTRN"
+    SMS_SENDER_ID: str = "PAYPAF"
 
     # ── AquaSMS — the OTP gateway ────────────────────────────────────
     # The client-approved call (4 Dec 2026) is AquaSMS's plain endpoint:
@@ -248,17 +248,18 @@ class Settings(BaseSettings):
     # call does not take them (the old /v2 call did).
     AQUASMS_PEID: str = ""
     AQUASMS_OTP_TEMPLATE_ID: str = ""
-    # Exactly as registered on DLT, spaces and all — the client's final text
-    # (8 Dec 2026, sender JSBTRN). It has TWO `{#var#}`: the first is the
-    # code, the second the name below (client: "first var OTP, other one
-    # stockex"), so it reads "...is 0427 stockex. Please..." (the space is
-    # added by sms_service.render_otp_message).
+    # Exactly as registered on DLT, spaces and all — the client's text of
+    # 9 Dec 2026, sender PAYPAF. Two `{#var#}`: the person's name, then the
+    # 5-digit code (see sms_service.render_otp_message).
     AQUASMS_OTP_TEMPLATE: str = (
-        "Your OTP to register with us is {#var#}{#var#}. "
-        "Please do not share this OTP. Regards, Jain Super Bazar"
+        "Dear {#var#}, Your 5 digit verification code:{#var#}. "
+        "Please enter the code to verify your mobile number. -PAYPAF"
     )
-    # What goes in every `{#var#}` after the first one (a space is put before it).
-    AQUASMS_OTP_NAME: str = "stockex"
+    # Which `{#var#}` holds the code, counting from 1. Every other one gets
+    # the person's name.
+    AQUASMS_OTP_CODE_SLOT: int = 2
+    # The name when we don't know the person's ("Dear Customer, ...").
+    AQUASMS_OTP_NAME: str = "Customer"
 
     # ── OTP policy ───────────────────────────────────────────────────
     #: Require a texted code to open an account. Off by default so shipping the

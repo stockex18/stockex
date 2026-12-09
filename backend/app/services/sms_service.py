@@ -6,10 +6,10 @@ spelled out rather than left to be rediscovered.
 THE TEXT MUST MATCH THE TEMPLATE. An Indian OTP goes out on a DLT-registered
 template, and the carrier drops, silently, any message whose text does not match
 it — the API still says success and nothing is delivered. The registered body is
-"Your OTP to register with us is {#var#}{#var#}. Please do not share this OTP.
-Regards, Jain Super Bazar"; the code goes in the first `{#var#}`, the name
-(`AQUASMS_OTP_NAME`, " stockex", with a space) in the second, and nothing
-else about the sentence may change. The template, its id,
+"Dear {#var#}, Your 5 digit verification code:{#var#}. Please enter the code to
+verify your mobile number. -PAYPAF"; the person's name goes in the first
+`{#var#}` ("Customer" when we don't know it) and the code in the second, and
+nothing else about the sentence may change. The template, its id,
 the entity id and the sender all live in settings together because they only
 work together.
 
@@ -28,6 +28,7 @@ daily cap and stops; it cannot drain the account.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -98,18 +99,33 @@ def mask(mobile: str) -> str:
     return "******" + n[-4:] if len(n) >= 4 else "****"
 
 
-def render_otp_message(code: str) -> str:
-    """The registered DLT text: the code in the first `{#var#}`, the name
-    (`AQUASMS_OTP_NAME`) in every one after it (client, 8 Dec 2026).
+#: A DLT variable holds at most 30 characters.
+_DLT_VAR_MAX = 30
 
-    The two slots sit side by side ("...is {#var#}{#var#}. Please..."), so the
-    name carries a leading space or the SMS reads "0427stockex" (client: put a
-    space between the words). Added here rather than kept in the setting,
-    because a .env loader may trim a value's leading space."""
-    name = " " + settings.AQUASMS_OTP_NAME.strip()
-    return settings.AQUASMS_OTP_TEMPLATE.replace("{#var#}", str(code), 1).replace(
-        "{#var#}", name
-    )
+
+def _clean_name(name: str | None) -> str:
+    """The person's name as it goes into "Dear {#var#},": letters, digits,
+    spaces and . ' - only, one space between words, at most 30 characters (cut
+    at a word). `AQUASMS_OTP_NAME` ("Customer") when nothing usable is left."""
+    text = re.sub(r"[^\w .'-]", " ", str(name or ""), flags=re.UNICODE)
+    text = re.sub(r"\s+", " ", text.replace("_", " ")).strip()
+    if len(text) > _DLT_VAR_MAX:
+        cut = text[:_DLT_VAR_MAX]
+        text = cut.rsplit(" ", 1)[0] if " " in cut else cut
+    return text or settings.AQUASMS_OTP_NAME.strip() or "Customer"
+
+
+def render_otp_message(code: str, name: str | None = None) -> str:
+    """The registered DLT text with the code in slot `AQUASMS_OTP_CODE_SLOT`
+    and the person's name in every other `{#var#}` (client, 9 Dec 2026:
+    "Dear {#var#}, Your 5 digit verification code:{#var#}. ...")."""
+    parts = settings.AQUASMS_OTP_TEMPLATE.split("{#var#}")
+    code_at = settings.AQUASMS_OTP_CODE_SLOT - 1
+    who = _clean_name(name)
+    out = parts[0]
+    for i, rest in enumerate(parts[1:]):
+        out += (str(code) if i == code_at else who) + rest
+    return out
 
 
 def is_configured() -> bool:
@@ -204,14 +220,15 @@ async def _throttle(mobile: str) -> None:
     await pipe.execute()
 
 
-async def send_otp(mobile: str, code: str) -> None:
-    """Text `code` to `mobile`. Raises SmsThrottled or SmsError; returns on success."""
+async def send_otp(mobile: str, code: str, name: str | None = None) -> None:
+    """Text `code` to `mobile`, greeting `name` ("Customer" when None).
+    Raises SmsThrottled or SmsError; returns on success."""
     n = national_number(mobile)
     if len(n) != 10:
         raise SmsError("Not a 10-digit mobile number")
 
     await _throttle(n)
-    message = render_otp_message(code)
+    message = render_otp_message(code, name)
 
     if settings.SMS_PROVIDER == "mock":
         # Development only: nothing leaves the machine, and the code is in the log
