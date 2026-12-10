@@ -9,8 +9,9 @@ Two models, both FUNDED FROM THE HOUSE (SUPER_ADMIN main wallet):
 
 Cascade: a missing role's share rolls up (SubBroker→Broker→Admin→SuperAdmin),
 with the `sub_broker_share_to_broker` toggle. Ineligible admins
-(`receives_hierarchy_brokerage=False`) have their share diverted to SuperAdmin
-(i.e. it simply stays in the house). Non-SA earnings accrue to the recipient's
+(`receives_hierarchy_brokerage=False`, or an admin on Type 1 "Office admin" -
+`no_self_brokerage`, client request 10 Dec 2026) have their share diverted to
+SuperAdmin (i.e. it simply stays in the house). Non-SA earnings accrue to the recipient's
 TEMPORARY wallet; SA's remainder already sits in the house so no move is made.
 
 New-folder hierarchy is on the single `User` collection:
@@ -94,12 +95,26 @@ def _cascade(
     return sb, br, ad
 
 
+def _gets_commission(role_user: User, role: str) -> bool:
+    """Whether this recipient is paid its games-commission share. When not,
+    the share stays in the house (the super-admin).
+
+    A Type 1 admin ("Office admin", `no_self_brokerage`) gets none: on that
+    arrangement the super-admin takes the whole brokerage and P&L, and the
+    client asked (10 Dec 2026) for games commission to follow the same rule -
+    it used to be paid to every admin, because nothing here read the admin's
+    type. Brokers / sub-brokers under such an admin are unchanged."""
+    if not bool(getattr(role_user, "receives_hierarchy_brokerage", True)):
+        return False
+    return not (role == "ADMIN" and bool(getattr(role_user, "no_self_brokerage", False)))
+
+
 async def _pay(role_user: User | None, amount: Decimal, *, game_key: str, role: str, base: Decimal, related_user_id) -> None:
     """Credit one hierarchy recipient's temporary wallet, funded from the
-    house. Skips ineligible admins (their share stays in the house)."""
+    house. Skips ineligible recipients (their share stays in the house)."""
     if role_user is None or amount <= ZERO:
         return
-    if not bool(getattr(role_user, "receives_hierarchy_brokerage", True)):
+    if not _gets_commission(role_user, role):
         return  # diverted → stays in house (SA)
     # Move the money out of the house, into the recipient's temp wallet.
     await wallet_service.house_settle(
@@ -207,7 +222,8 @@ async def _unpay(
     commission was already released to main, only what remains is clawed)."""
     if role_user is None or amount <= ZERO:
         return
-    if not bool(getattr(role_user, "receives_hierarchy_brokerage", True)):
+    # Same rule as `_pay`, so a reversal claws back only what was paid.
+    if not _gets_commission(role_user, role):
         return
     try:
         from app.models.wallet import Wallet
