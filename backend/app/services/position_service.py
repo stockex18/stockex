@@ -2745,7 +2745,7 @@ async def convert_intraday_to_carry(segment_set: frozenset[str] | set[str]) -> d
                     if (
                         refreshed
                         and refreshed.status == PositionStatus.OPEN
-                        and refreshed.product_type == _PT.MIS
+                        and refreshed.product_type in (_PT.MIS, _PT.NRML)
                     ):
                         red_qty_abs = to_decimal(abs(refreshed.quantity))
                         # Overnight margin scales linearly with qty.
@@ -2790,10 +2790,13 @@ async def convert_intraday_to_carry(segment_set: frozenset[str] | set[str]) -> d
         # once — for BOTH a MIS→NRML conversion and an already-NRML carry.
         await _charge_carry_forward(pos, s)
 
-        # Affordable + already NRML → nothing to do (it's already carrying
-        # on overnight margin; we don't re-lock the affordable ones to avoid
-        # surprise wallet changes). Only MIS positions convert to NRML.
-        if pos.product_type != _PT.MIS:
+        # Already NRML: re-lock up to the carry margin when it holds less.
+        # Crypto / forex orders are NRML from the first fill at the INTRADAY
+        # tier (order_validator's forced-NRML default), so without this they
+        # sat overnight on intraday margin. Client, 14 Dec: every instrument
+        # takes carry margin at the close. A position already holding at least
+        # the carry keeps what it has - nothing is released at the close.
+        if pos.product_type != _PT.MIS and (pos.product_type != _PT.NRML or delta <= 0):
             continue
 
         # Type flip + margin reconciliation.
@@ -2878,7 +2881,9 @@ async def convert_intraday_to_carry(segment_set: frozenset[str] | set[str]) -> d
             if (
                 refreshed is None
                 or refreshed.status != PositionStatus.OPEN
-                or refreshed.product_type != _PT.MIS
+                or refreshed.product_type not in (_PT.MIS, _PT.NRML)
+                or (refreshed.product_type != _PT.MIS
+                    and to_decimal(refreshed.margin_used) >= new_margin)
             ):
                 continue
             if delta > 0:
@@ -3266,6 +3271,31 @@ _INTL_CARRY_SEGMENTS: dict[str, frozenset[str]] = {
 }
 
 
+def _in_session(now, open_t, close_t) -> bool:
+    """`now` (IST) falls in [open, close). A close earlier than the open is a
+    session that runs past midnight."""
+    t = (now.hour, now.minute)
+    o = (open_t.hour, open_t.minute)
+    c = (close_t.hour, close_t.minute)
+    if o < c:
+        return o <= t < c
+    return t >= o or t < c
+
+
+async def _open_flip_once(key: str, day_key: str, segments, log) -> None:
+    """Run the market-open carry -> intraday flip for `segments` once per
+    `day_key`. Marked first, like the close sweep, so a restart mid-run can't
+    repeat it."""
+    if not segments or await _rollover_already_done(key, day_key):
+        return
+    await _mark_rollover_done(key, day_key)
+    try:
+        summary = await convert_carry_to_intraday(segments)
+        log.info("carry_to_intraday_at_open", extra={"group": key, **summary})
+    except Exception:  # noqa: BLE001
+        log.exception("carry_to_intraday_failed group=%s", key)
+
+
 async def intraday_to_carry_loop(interval_sec: float = 60.0) -> None:
     """Wake every minute; at each segment group's close minute (once per
     IST day), run `convert_intraday_to_carry` against that group.
@@ -3418,6 +3448,20 @@ async def intraday_to_carry_loop(interval_sec: float = 60.0) -> None:
                 from app.utils.time_utils import parse_hhmm as _parse_hhmm
 
                 _ck = now.strftime("%Y%m%d")
+                # Market OPEN for crypto is the super admin's Market Control
+                # open time - without one crypto never carries, so there is
+                # nothing to bring back.
+                _mco = await MarketControl.find_one(MarketControl.segment_name == "CRYPTO")
+                if (
+                    _mco and _mco.enabled and _mco.open_time and _mco.close_time
+                    and _in_session(
+                        now, _parse_hhmm(_mco.open_time), _parse_hhmm(_mco.close_time)
+                    )
+                ):
+                    await _open_flip_once(
+                        "OPEN:CRYPTO", _ck,
+                        set(wallet_kinds.segments_for_kind("CRYPTO")), _log,
+                    )
                 if not await _rollover_already_done("CRYPTO", _ck):
                     _mc = await MarketControl.find_one(MarketControl.segment_name == "CRYPTO")
                     if _mc and _mc.enabled and _mc.close_time:
@@ -3452,6 +3496,30 @@ async def intraday_to_carry_loop(interval_sec: float = 60.0) -> None:
 
                 for _row, _segs in _INTL_CARRY_SEGMENTS.items():
                     _mc = await MarketControl.find_one(MarketControl.segment_name == _row)
+                    # Market OPEN: the Market Control open time when the super
+                    # admin set one (weekdays), else the moment the market is
+                    # trading again after the 17:00 New York rollover - which
+                    # after Friday's close is Sunday evening, so the weekend is
+                    # held on carry margin.
+                    if _mc and _mc.enabled and _mc.open_time and _mc.close_time:
+                        if now.weekday() < 5 and _in_session(
+                            now, _ph(_mc.open_time), _ph(_mc.close_time)
+                        ):
+                            await _open_flip_once(
+                                f"OPEN:{_row}", now.strftime("%Y%m%d"), _segs, _log
+                            )
+                    else:
+                        from datetime import time as _time
+
+                        from app.utils.time_utils import NEW_YORK, fx_session_open
+
+                        _ny = now.astimezone(NEW_YORK)
+                        if fx_session_open(now) and not (
+                            _time(17, 0) <= _ny.time() < _time(17, 30)
+                        ):
+                            await _open_flip_once(
+                                f"OPEN:{_row}", _ny.strftime("%Y%m%d"), _segs, _log
+                            )
                     if _mc and _mc.enabled and _mc.close_time:
                         _ct = _ph(_mc.close_time)
                         _due = (

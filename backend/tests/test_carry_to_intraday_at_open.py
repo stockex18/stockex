@@ -95,3 +95,39 @@ def test_open_runs_before_the_close_sweep_in_the_loop():
     assert LOOP.index("convert_carry_to_intraday(") < LOOP.index(
         "convert_intraday_to_carry(group_set)"
     )
+
+
+# ── every instrument (client, 14 Dec: "for all instrument regardless of type") ──
+
+SWEEP = inspect.getsource(ps.convert_intraday_to_carry)
+
+
+def test_crypto_opens_at_its_market_control_open_time():
+    assert 'MarketControl.segment_name == "CRYPTO"' in LOOP
+    assert '"OPEN:CRYPTO"' in LOOP
+    assert "_mco.open_time" in LOOP
+
+
+def test_international_opens_after_the_rollover_or_at_market_control():
+    assert 'f"OPEN:{_row}"' in LOOP
+    assert "fx_session_open(now)" in LOOP
+    # never inside the rollover window, so the carry is booked first
+    assert "_time(17, 0) <= _ny.time() < _time(17, 30)" in LOOP
+
+
+def test_session_window_handles_a_session_past_midnight():
+    from datetime import datetime, time
+
+    at = lambda h, m: datetime(2026, 12, 14, h, m)  # noqa: E731
+    assert ps._in_session(at(9, 0), time(9, 0), time(23, 0))
+    assert not ps._in_session(at(23, 0), time(9, 0), time(23, 0))
+    assert ps._in_session(at(1, 0), time(6, 0), time(4, 0))
+    assert not ps._in_session(at(5, 0), time(6, 0), time(4, 0))
+
+
+def test_a_carried_nrml_position_is_raised_to_carry_margin_at_the_close():
+    # Crypto / forex are NRML from the first fill at the intraday tier, so the
+    # close used to leave them on intraday margin overnight.
+    assert "pos.product_type != _PT.NRML or delta <= 0" in SWEEP
+    assert "refreshed.product_type in (_PT.MIS, _PT.NRML)" in SWEEP
+    assert "refreshed.product_type not in (_PT.MIS, _PT.NRML)" in SWEEP
