@@ -960,6 +960,51 @@ async def post_admin_pnl_share(*, admin_id, amount, narration: str = "",
 
 
 # -- Trial balance -----------------------------------------------------
+#: The line that keeps the sheet square once admin rows show coins.
+ADMIN_COIN_GAP_NAME = "Admin coins vs khaata — fark"
+
+
+def swap_admin_party_for_coins(net: dict, party_of: dict, coins: dict) -> Decimal:
+    """Show each admin's party row as the admin's COINS — the figure on Trial
+    Balance — Coins (operator, 14 Dec: "admin ka coin hi dikha, same to same
+    dono admin ka, fir match kara de"). The khaata balance it replaces counts
+    different things (the 10 lakh entry, the users' P&L) from the wallet (coins
+    handed on to brokers / users), so the two never agree on their own.
+
+    `net` {book_id: balance as this sheet shows it, Debit > 0} is updated in
+    place; `party_of` {book_id: admin_id}; `coins` {admin_id: coins}. Returns
+    the total gap (old − new), which goes on one line so debits still equal
+    credits. Display only: no entry is written or changed."""
+    gap = ZERO
+    for bid, aid in party_of.items():
+        new = coins.get(aid, ZERO)
+        gap += net.get(bid, ZERO) - new
+        net[bid] = new
+    return gap
+
+
+async def _admin_coins_for(books: list) -> tuple[dict, dict]:
+    """({party book id: admin id}, {admin id: coins}) for the PARTY books that
+    belong to an admin. Coins = available + used margin + temporary, exactly
+    as `coin_trial_balance` counts an admin's wallet."""
+    from app.core.database import get_db
+
+    party = {b.party_user_id: b.id for b in books
+             if getattr(b, "account_type", None) == AccountType.PARTY and getattr(b, "party_user_id", None)}
+    if not party:
+        return {}, {}
+    db = get_db()
+    admins = [u["_id"] async for u in db["users"].find(
+        {"_id": {"$in": list(party)}, "role": UserRole.ADMIN.value}, {"_id": 1})]
+    coins = {a: ZERO for a in admins}
+    async for w in db["wallets"].find({"user_id": {"$in": admins}}, {
+            "user_id": 1, "available_balance": 1, "used_margin": 1, "temporary_balance": 1}):
+        coins[w["user_id"]] = (to_decimal(w.get("available_balance") or 0)
+                               + to_decimal(w.get("used_margin") or 0)
+                               + to_decimal(w.get("temporary_balance") or 0))
+    return {party[a]: a for a in admins}, coins
+
+
 async def trial_balance(owner_id, as_of: datetime | None = None) -> dict:
     """Every account's closing balance, and the proof that they square.
 
@@ -984,8 +1029,25 @@ async def trial_balance(owner_id, as_of: datetime | None = None) -> dict:
             unlinked_dr += _d
             unlinked_cr += _c
 
+    # Admin rows show the admin's coins (current, as Trial Balance — Coins
+    # does); see `swap_admin_party_for_coins`.
+    party_of, coins = await _admin_coins_for(books)
+    gap = swap_admin_party_for_coins(net, party_of, coins)
+
     rows: list[dict] = []
     tot_dr = tot_cr = ZERO
+    if gap != ZERO:
+        g_dr = gap if gap > ZERO else ZERO
+        g_cr = -gap if gap < ZERO else ZERO
+        tot_dr += g_dr
+        tot_cr += g_cr
+        rows.append({
+            "book_id": "admin-coins-gap",
+            "name": ADMIN_COIN_GAP_NAME,
+            "account_type": AccountType.OTHER.value,
+            "debit": str(quantize_money(g_dr)),
+            "credit": str(quantize_money(g_cr)),
+        })
     for bid, bal in net.items():
         b = by_id.get(bid)
         if b is None or bal == ZERO:
