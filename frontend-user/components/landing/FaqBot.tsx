@@ -225,7 +225,7 @@ function OtpGate({ onVerified }: { onVerified: (maskedMobile: string, needsForm:
   }
 
   async function verify() {
-    if (!/^\d{4}$/.test(code) || working) return;
+    if (!/^\d{5}$/.test(code) || working) return;
     setWorking(true);
     setErr(null);
     try {
@@ -252,8 +252,8 @@ function OtpGate({ onVerified }: { onVerified: (maskedMobile: string, needsForm:
         </p>
         <p className="text-xs" style={MUTED}>
           {step === "mobile"
-            ? "We'll text you a 4-digit code. It only confirms you're a real person."
-            : `Enter the 4-digit code sent to +91 ••••••${mobile.slice(-4)}.`}
+            ? "We'll text you a 5-digit code. It only confirms you're a real person."
+            : `Enter the 5-digit code sent to +91 ••••••${mobile.slice(-4)}.`}
         </p>
       </div>
 
@@ -299,16 +299,16 @@ function OtpGate({ onVerified }: { onVerified: (maskedMobile: string, needsForm:
           <input
             ref={codeRef}
             value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 5))}
             inputMode="numeric"
             autoComplete="one-time-code"
-            placeholder="4-digit code"
+            placeholder="5-digit code"
             aria-label="Verification code"
             className={cn(FIELD_CLASS, "text-center tracking-[0.5em] placeholder:tracking-normal")}
           />
           <button
             type="submit"
-            disabled={code.length !== 4 || working}
+            disabled={code.length !== 5 || working}
             style={BLUE_GRADIENT}
             className="h-10 rounded-lg text-sm font-semibold text-white disabled:opacity-40"
           >

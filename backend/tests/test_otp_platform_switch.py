@@ -54,7 +54,7 @@ def switch(monkeypatch):
 def texts(monkeypatch):
     sent = []
 
-    async def send(mobile, code):
+    async def send(mobile, code, name=None):
         sent.append((mobile, code))
 
     async def issue(purpose, ident, **kw):

@@ -95,11 +95,13 @@ class FakeLead(SimpleNamespace):
 def env(monkeypatch):
     r = FakeRedis()
     sent: list[tuple[str, str]] = []
+    names: list = []
     FakeLead.store = {}
     users: dict = {}
 
-    async def fake_send(mobile, code):
+    async def fake_send(mobile, code, name=None):
         sent.append((mobile, code))
+        names.append(name)
 
     async def user_find_one(q):
         return users.get(q["mobile"])
@@ -111,7 +113,7 @@ def env(monkeypatch):
     import app.models.user as um
 
     monkeypatch.setattr(um.User, "find_one", user_find_one)
-    return SimpleNamespace(sent=sent, users=users)
+    return SimpleNamespace(sent=sent, users=users, names=names)
 
 
 def _run(c):
@@ -399,3 +401,11 @@ def test_the_chat_verify_hands_out_a_token_and_says_if_already_a_lead(env, monke
 
 def test_the_chat_lead_route_is_rate_limited():
     assert inspect.getsource(bot).count('dependencies=[rate_limit("auth")]') == 3
+
+
+def test_the_lead_code_sms_greets_the_name_on_the_form(env):
+    """ "Dear <name>," (client, 9 Dec 2026); no name -> the SMS says Customer."""
+    _run(svc.send_code("9876543210", "Neha Singh"))
+    _run(svc.send_code("9876543211"))
+    assert env.names == ["Neha Singh", None]
+
