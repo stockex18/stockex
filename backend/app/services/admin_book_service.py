@@ -525,36 +525,24 @@ async def distribute_on_close(
                     reference_type="ADMIN_BOOK", reference_id=str(trade_id),
                 )
             if sa_bkg != ZERO:
-                # A fixed-brokerage admin who lodged security money settles the
-                # SA's take against that collateral instead of their wallet —
-                # the collateral is what the SA holds against this admin's book,
-                # so the brokerage it earns should draw it down. Falls back to
-                # the wallet for everyone else, which is the old behaviour.
-                from app.services import admin_security_service
+                # Off the admin's WALLET, like the P&L share — never the security
+                # money (operator, 15 Dec: "har jagah ek number"). Drawn from the
+                # collateral, the wallet kept the SA's share and read more than
+                # the admin had (JKM: wallet 2,10,948.03, his own 32,312.66).
+                # Security is collateral only now; brokerage earned is still
+                # booked as income here.
+                from app.services import ledger_book_service as _lbs2
 
-                charged = await admin_security_service.charge_brokerage(
-                    admin_id, sa_bkg,
+                await _lbs2.post_earning(
+                    admin_id=admin_id, kind="BROKERAGE", amount=sa_bkg,
                     narration=f"SA brokerage ({_bkg_desc}) — {ucode} ({seg})",
-                    trade_id=str(trade_id), user_id=user.id,
+                    source_id=f"bkg:{trade_id}",
                 )
-                if not charged:
-                    # Collateral took it → the security service already booked
-                    # the income. It did not, so book it here: brokerage earned
-                    # is income whichever pocket settled it, and leaving this
-                    # out is why the Brokerage Income ledger sat at zero while
-                    # the super admin's wallet filled up.
-                    from app.services import ledger_book_service as _lbs2
-
-                    await _lbs2.post_earning(
-                        admin_id=admin_id, kind="BROKERAGE", amount=sa_bkg,
-                        narration=f"SA brokerage ({_bkg_desc}) — {ucode} ({seg})",
-                        source_id=f"bkg:{trade_id}",
-                    )
-                    await wallet_service.adjust(
-                        admin_id, -sa_bkg, transaction_type=TransactionType.SA_BROKERAGE_SHARE,
-                        narration=f"SA brokerage share ({_bkg_desc}) — {ucode} ({seg})",
-                        reference_type="ADMIN_BOOK", reference_id=str(trade_id),
-                    )
+                await wallet_service.adjust(
+                    admin_id, -sa_bkg, transaction_type=TransactionType.SA_BROKERAGE_SHARE,
+                    narration=f"SA brokerage share ({_bkg_desc}) — {ucode} ({seg})",
+                    reference_type="ADMIN_BOOK", reference_id=str(trade_id),
+                )
                 await wallet_service.adjust(
                     sa_id, sa_bkg, transaction_type=TransactionType.SA_BROKERAGE_SHARE,
                     narration=f"SA brokerage share ({_bkg_desc}) from admin {_acode} — {ucode}",

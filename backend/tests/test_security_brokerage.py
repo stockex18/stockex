@@ -136,14 +136,13 @@ async def test_the_trade_is_recorded_on_the_entry(monkeypatch):
 
 
 # -- the wiring at the trade choke point ------------------------------
-def test_the_wallet_is_only_debited_when_security_did_not_take_it():
-    """Exactly one of the two must happen — never both, never neither."""
+def test_a_normal_admin_pays_the_sa_brokerage_from_the_wallet():
+    """15 Dec: off the wallet, never the collateral (one number everywhere).
+    Only the pass-through branch still calls charge_brokerage."""
     src = inspect.getsource(abs_.distribute_on_close)
-    i = src.index("charge_brokerage")
-    tail = src[i:]
-    assert "if not charged:" in tail
-    # the wallet debit must sit INSIDE that branch
-    assert tail.index("if not charged:") < tail.index("admin_id, -sa_bkg")
+    normal = src[src.index("# ── NORMAL / FIXED admin") :]
+    assert "charge_brokerage" not in normal
+    assert "admin_id, -sa_bkg" in normal
 
 
 def test_brokerage_is_charged_before_the_sa_is_credited():

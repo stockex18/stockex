@@ -72,19 +72,19 @@ def test_both_wallets_still_move_on_the_pnl_share():
     assert _SRC.count("TransactionType.SA_PNL_SHARE") >= 2
 
 
-def test_brokerage_still_draws_the_collateral_first():
+def test_brokerage_comes_off_the_wallet_not_the_collateral():
+    # 15 Dec (operator: "har jagah ek number"): the SA's brokerage share is
+    # debited from the admin's wallet, like the P&L share. From the collateral,
+    # the wallet kept it and read more than the admin had.
     leg = _NORMAL[_NORMAL.index("sa_bkg != ZERO") :]
-    a = leg.index("charge_brokerage(")
-    b = leg.index("if not charged:", a)
-    c = leg.index("TransactionType.SA_BROKERAGE_SHARE", b)
-    assert a < b < c, "collateral first, wallet only as the fallback"
+    assert "charge_brokerage(" not in leg
+    assert "admin_id, -sa_bkg, transaction_type=TransactionType.SA_BROKERAGE_SHARE" in leg
 
 
-def test_brokerage_is_booked_as_income_even_without_collateral():
-    i = _NORMAL.index("sa_bkg != ZERO")
-    fallback = _NORMAL[_NORMAL.index("if not charged:", i) :]
-    assert 'kind="BROKERAGE"' in fallback
-    assert "post_earning(" in fallback
+def test_brokerage_is_booked_as_income():
+    leg = _NORMAL[_NORMAL.index("sa_bkg != ZERO") :]
+    assert 'kind="BROKERAGE"' in leg
+    assert "post_earning(" in leg
 
 
 # -- the pass-through admin, who earns nothing and so is charged nothing ----
