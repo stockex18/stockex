@@ -514,11 +514,14 @@ async def list_brokers_for(
     page_size: int = 20,
     admin_id: PydanticObjectId | None = None,
     include_sub: bool = False,
+    all_admins: bool = False,
 ) -> tuple[list[User], int]:
     """Returns brokers visible to the actor.
 
       - SUPER_ADMIN + admin_id=X → brokers under that admin (assigned_admin_id == X)
       - SUPER_ADMIN + admin_id=None → top brokers in platform pool (no assigned_admin_id)
+      - SUPER_ADMIN + all_admins=True → top brokers of EVERY pool, the
+        platform's and every admin's (Broker Management "All admins")
       - ADMIN       → brokers in their pool (assigned_admin_id == admin.id)
         and NO parent broker (top brokers under the admin). `admin_id` arg ignored.
       - BROKER      → their direct sub-brokers (assigned_broker_id == self.id)
@@ -534,7 +537,7 @@ async def list_brokers_for(
     if actor.role == UserRole.SUPER_ADMIN:
         if admin_id is not None:
             query["assigned_admin_id"] = admin_id
-        else:
+        elif not all_admins:
             query["assigned_admin_id"] = None
         if not include_sub:
             query["assigned_broker_id"] = None

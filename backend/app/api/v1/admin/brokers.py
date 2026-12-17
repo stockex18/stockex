@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException
 from app.core.dependencies import (
     CurrentAdmin,
     assert_broker_in_scope,
+    assert_broker_visible,
     max_grantable_perms,
     require_perm,
 )
@@ -146,6 +147,7 @@ async def list_brokers(
     page_size: int = 20,
     admin_id: PydanticObjectId | None = None,
     include_sub: bool = False,
+    all_admins: bool = False,
 ):
     # Permission gate inline. Super-admin always passes; admin needs
     # admin_permissions.brokers; broker needs broker_permissions.sub_brokers >= VIEW.
@@ -173,6 +175,7 @@ async def list_brokers(
         page_size=page_size,
         admin_id=effective_admin_id,
         include_sub=include_sub,
+        all_admins=all_admins and actor.role == UserRole.SUPER_ADMIN,
     )
     items = [await _ser_broker(b) for b in rows]
     return APIResponse(
@@ -238,7 +241,7 @@ async def create_broker(payload: CreateBrokerRequest, actor: CurrentAdmin):
 
 @router.get("/brokers/{broker_id}", response_model=APIResponse[BrokerDTO])
 async def get_broker(broker_id: str, actor: CurrentAdmin):
-    b = await assert_broker_in_scope(actor, broker_id)
+    b = await assert_broker_visible(actor, broker_id)
     return APIResponse(data=await _ser_broker(b))
 
 
@@ -349,8 +352,8 @@ async def list_broker_subtree_users(
     page: int = 1,
     page_size: int = 50,
 ):
-    # Scope check first — actor must own this broker
-    await assert_broker_in_scope(actor, broker_id)
+    # Scope check first — actor must own this broker (super admin: may view any)
+    await assert_broker_visible(actor, broker_id)
     rows, total = await svc.list_subtree_clients(
         broker_id, page=page, page_size=page_size
     )
@@ -441,7 +444,7 @@ async def broker_report(broker_id: str, actor: CurrentAdmin):
     from app.utils.decimal_utils import to_decimal
     from app.utils.time_utils import now_utc
 
-    b = await assert_broker_in_scope(actor, broker_id)
+    b = await assert_broker_visible(actor, broker_id)
 
     coll = User.get_motor_collection()
     cursor = coll.find({"assigned_broker_id": b.id}, {"_id": 1, "status": 1, "role": 1})

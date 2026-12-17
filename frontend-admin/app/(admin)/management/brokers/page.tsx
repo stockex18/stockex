@@ -97,6 +97,10 @@ export default function BrokersPage() {
   const noun = isBrokerActor ? "Sub-broker" : "Broker";
   const nounPlural = isBrokerActor ? "Sub-brokers" : "Brokers";
   const [q, setQ] = useState("");
+  // Super admin: whose brokers to list. "all" = every admin's pool and the
+  // platform's (client, 17 Dec 2026), "mine" = the platform pool only, or one
+  // admin's id.
+  const [adminFilter, setAdminFilter] = useState<string>("all");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [loginAsId, setLoginAsId] = useState<string | null>(null);
@@ -118,8 +122,17 @@ export default function BrokersPage() {
   const cap = (capRes?.cap ?? {}) as Record<keyof BrokerPermissions, PermissionLevel>;
 
   const { data, isFetching } = useQuery({
-    queryKey: ["admin", "brokers", q],
-    queryFn: () => BrokerMgmtAPI.list({ q: q || undefined, page: 1, page_size: 100 }),
+    queryKey: ["admin", "brokers", q, isSuperAdmin ? adminFilter : ""],
+    queryFn: () =>
+      BrokerMgmtAPI.list({
+        q: q || undefined,
+        page: 1,
+        page_size: 100,
+        ...(isSuperAdmin && adminFilter === "all" ? { all_admins: true } : {}),
+        ...(isSuperAdmin && adminFilter !== "all" && adminFilter !== "mine"
+          ? { admin_id: adminFilter }
+          : {}),
+      }),
     enabled: !!admin,
     // Default 3-retry-with-backoff masquerades real errors as "slow loading"
     // — the broker list query is cheap, no flake retries needed. If it
@@ -252,9 +265,28 @@ export default function BrokersPage() {
     );
   }
 
+  const adminName = new Map(adminsList.map((a) => [a.id, `${a.full_name} (${a.user_code})`]));
+  // A broker in an admin's pool: the super admin can view it, but only the
+  // owning admin can change it (the server refuses the writes).
+  const viewOnly = (r: any) => isSuperAdmin && !!r.assigned_admin_id;
+
   const cols: Column<any>[] = [
     { key: "user_code", header: "Code" },
     { key: "full_name", header: "Name" },
+    ...(isSuperAdmin
+      ? [
+          {
+            key: "assigned_admin_id",
+            header: "Admin",
+            render: (r: any) =>
+              r.assigned_admin_id ? (
+                <span className="text-xs">{adminName.get(r.assigned_admin_id) ?? "Admin"}</span>
+              ) : (
+                <span className="text-xs text-muted-foreground">Platform (you)</span>
+              ),
+          } as Column<any>,
+        ]
+      : []),
     {
       // What clients see when they choose a broker. Highlighted so an admin
       // can tell at a glance which brokers have set one and which are still
@@ -324,6 +356,16 @@ export default function BrokersPage() {
                 <MoreVertical className="size-4" />
               </Button>
             </DropdownMenuTrigger>
+            {viewOnly(r) ? (
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() => router.push(`/management/brokers/${r.id}`)}
+              >
+                <Eye className="size-4" />
+                View {noun.toLowerCase()} profile
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+            ) : (
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => loginAs(r)}>
                 <LogIn className="size-4 text-primary" />
@@ -385,6 +427,7 @@ export default function BrokersPage() {
                 Delete {noun.toLowerCase()}
               </DropdownMenuItem>
             </DropdownMenuContent>
+            )}
           </DropdownMenu>
         </div>
       ),
@@ -397,6 +440,22 @@ export default function BrokersPage() {
         title={nounPlural}
         actions={
           <div className="flex items-center gap-2">
+            {isSuperAdmin && (
+              <select
+                aria-label="Filter by admin"
+                value={adminFilter}
+                onChange={(e) => setAdminFilter(e.target.value)}
+                className="h-10 rounded border border-input bg-background px-3 text-sm text-foreground"
+              >
+                <option value="all">All admins</option>
+                <option value="mine">Platform pool (mine)</option>
+                {adminsList.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.full_name} ({a.user_code})
+                  </option>
+                ))}
+              </select>
+            )}
             <Input
               data-tour="sb-search"
               placeholder="Search…"
