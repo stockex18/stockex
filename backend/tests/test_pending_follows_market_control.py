@@ -72,5 +72,5 @@ def test_market_control_shut_means_nothing_fires(monkeypatch):
 
 
 def test_without_market_control_the_calendar_still_decides(monkeypatch):
-    assert _run(monkeypatch, 15, 37, mc_open=None) == []  # past the 15:30 bell
+    assert _run(monkeypatch, 15, 52, mc_open=None) == []  # past the 15:45 bell
     assert _run(monkeypatch, 11, 0, mc_open=None) == [Decimal("25549.9")]

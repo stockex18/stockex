@@ -87,7 +87,11 @@ def add_business_days(d: date, n: int) -> date:
 # 15:30 IST; MCX closes at 23:55 IST; forex (CDS) is 24/5 and crypto is
 # 24/7 — those segments have no daily rollover, so they're explicitly
 # excluded from the loop instead of carrying a sentinel close time.
-NSE_BSE_CLOSE: time = time(15, 30)
+# Operator's NSE/BSE close (client, 17 Dec 2026: 15:45 IST). The exchange stops
+# matching at 15:30; this platform books internally, so its session runs on to
+# here. THE one place to change it: the market-closed checks, the price freeze,
+# the exit gate and the carry sweep (+ROLLOVER_DELAY_MIN) all read this.
+NSE_BSE_CLOSE: time = time(15, 45)
 # MCX session close (operator, 3 Nov: 23:55 IST, MCX's winter close once US
 # DST ends). THE one place to change it: the open gate, the exit gate and the
 # feed-health window all read this. The carry rollover fires the minute after.

@@ -318,7 +318,7 @@ class Settings(BaseSettings):
     # the operator actually runs to. Note the feed guard still applies: once
     # Zerodha stops ticking, an order with no fresh exchange stamp is refused
     # regardless of the clock, so the last minutes only work while prices flow.
-    MARKET_CLOSE_TIME: str = "15:40"
+    MARKET_CLOSE_TIME: str = "15:45"  # keep equal to time_utils.NSE_BSE_CLOSE
     MUHURAT_OPEN_TIME: str = "18:15"
     MUHURAT_CLOSE_TIME: str = "19:15"
 

@@ -1886,7 +1886,7 @@ async def validate(
                 if not (MCX_OPEN <= ist.time() <= MCX_CLOSE):
                     raise MarketClosedError("MCX is closed. Place AMO instead.")
             else:
-                # NSE / BSE equities + F&O: 09:15 – 15:30 IST
+                # NSE / BSE equities + F&O: 09:15 – MARKET_CLOSE_TIME IST
                 open_t = parse_hhmm(cfg.MARKET_OPEN_TIME)
                 close_t = parse_hhmm(cfg.MARKET_CLOSE_TIME)
                 if not (open_t <= ist.time() <= close_t):

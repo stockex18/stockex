@@ -139,7 +139,9 @@ async def _is_segment_market_open_now(
 
         return 9 * 60 <= mins <= MCX_CLOSE.hour * 60 + MCX_CLOSE.minute
     # NSE / BSE equity + F&O fallback
-    return 9 * 60 + 15 <= mins <= 15 * 60 + 30
+    from app.utils.time_utils import NSE_BSE_CLOSE
+
+    return 9 * 60 + 15 <= mins <= NSE_BSE_CLOSE.hour * 60 + NSE_BSE_CLOSE.minute
 
 
 async def _refuse_exit_on_holiday(p) -> None:

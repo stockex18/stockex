@@ -3301,7 +3301,7 @@ async def intraday_to_carry_loop(interval_sec: float = 60.0) -> None:
     IST day), run `convert_intraday_to_carry` against that group.
 
     Segment groups + close times come from time_utils:
-        • Indian equity + F&O → 15:30 IST
+        • Indian equity + F&O → NSE_BSE_CLOSE (15:45 IST)
         • MCX                 → 23:55 IST
         • Forex (CDS) + crypto → no close, skipped entirely
 
