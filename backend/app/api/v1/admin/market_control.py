@@ -15,6 +15,7 @@ from app.core.redis_client import cache_delete_pattern
 from app.models.market_control import MarketControl
 from app.models.netting import SEGMENT_CODES
 from app.schemas.common import APIResponse
+from app.utils.time_utils import NSE_BSE_CLOSE
 
 router = APIRouter(prefix="/market-control", tags=["admin-market-control"])
 
@@ -51,7 +52,7 @@ _SESSION_DEFAULTS: dict[str, tuple[str, str]] = {
     "CRYPTO_OPT": ("00:00", "23:59:59"),
     "FOREX": ("00:00", "23:59:59"),
 }
-_DEFAULT_SESSION = ("09:15", "15:30")
+_DEFAULT_SESSION = ("09:15", NSE_BSE_CLOSE.strftime("%H:%M"))
 
 
 def _row_out(code: str, r: MarketControl | None) -> dict:

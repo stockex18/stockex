@@ -48,15 +48,16 @@ def test_mcx_options_close_just_before_the_mcx_bell():
 
 
 # ── the ones that were already right ──────────────────────────────────
-def test_nse_and_bse_are_unchanged():
-    assert _d("NSE_EQ") == ("09:15", "15:30")
-    assert _d("BSE_EQ") == ("09:15", "15:30")
+def test_nse_and_bse_close_at_the_platform_bell():
+    # NSE_BSE_CLOSE moved 15:30 -> 15:45 (client, 17 Dec 2026).
+    assert _d("NSE_EQ") == ("09:15", "15:45")
+    assert _d("BSE_EQ") == ("09:15", "15:45")
 
 
 def test_indian_options_still_lead_the_equity_bell_by_thirty_seconds():
-    assert _d("NSE_IDX_OPT") == ("09:15", "15:29:30")
-    assert _d("NSE_STK_OPT") == ("09:15", "15:29:30")
-    assert _d("BSE_OPT") == ("09:15", "15:29:30")
+    assert _d("NSE_IDX_OPT") == ("09:15", "15:44:30")
+    assert _d("NSE_STK_OPT") == ("09:15", "15:44:30")
+    assert _d("BSE_OPT") == ("09:15", "15:44:30")
 
 
 # ── the round-the-clock books ─────────────────────────────────────────

@@ -405,7 +405,16 @@ export class CustomDatafeed {
       // MCX metals/energy trade till 11:30 PM IST — use extended MCX session.
       const exch = (inst.exchange || "").toUpperCase();
       const isMCX = exch === "MCX";
-      const indianSession = isMCX ? "0900-2355:23456" : "0915-1530:23456";
+      // NSE F&O trades till 15:45 since 7 Dec 2026; cash stocks and the
+      // indices built from them still stop at 15:30.
+      const itype = String(inst.instrument_type || "").toUpperCase();
+      const isFnO =
+        exch === "NFO" || exch === "BFO" || itype === "FUT" || itype === "CE" || itype === "PE";
+      const indianSession = isMCX
+        ? "0900-2355:23456"
+        : isFnO
+          ? "0915-1545:23456"
+          : "0915-1530:23456";
       onResolve({
         name: inst.symbol,
         description: inst.name || inst.symbol,

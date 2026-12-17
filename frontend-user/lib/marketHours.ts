@@ -177,13 +177,14 @@ export function isInstrumentMarketOpen(
     return min >= 9 * 60 && min <= 23 * 60 + 55;
   }
 
-  // NSE / BSE equity, F&O — Mon-Fri 09:15-15:30 IST.
+  // NSE / BSE equity, F&O — Mon-Fri 09:15-15:45 IST.
+  // Keep in step with NSE_BSE_CLOSE in backend/app/utils/time_utils.py.
   // Catch-all: anything we couldn't classify falls into this bucket,
   // which is safer than defaulting to "open" because Indian equity is
   // the dominant segment and a wrong "closed" is better than a wrong
   // "open" (the backend rejects either way; we just avoid the flicker).
   if (!weekday) return false;
-  return min >= 9 * 60 + 15 && min <= 15 * 60 + 30;
+  return min >= 9 * 60 + 15 && min <= 15 * 60 + 45;
 }
 
 /** Friendly label used in the "Market is closed" toast. */
