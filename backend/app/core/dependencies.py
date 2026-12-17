@@ -513,6 +513,26 @@ async def assert_broker_in_scope(
     raise InsufficientPermissionsError("Cannot manage brokers from this role")
 
 
+async def assert_broker_visible(
+    actor: User, target_broker_id: str | PydanticObjectId
+) -> User:
+    """Read-only twin of `assert_broker_in_scope`: the super admin may LOOK
+    at every broker, including those in an admin's pool (client, 17 Dec
+    2026: see all brokers under all admins). Writes keep using
+    `assert_broker_in_scope`, so the owning admin stays the only one who can
+    change them. Every other role sees exactly what it can manage."""
+    if actor.role == UserRole.SUPER_ADMIN:
+        try:
+            oid = PydanticObjectId(target_broker_id)
+        except Exception as e:  # pragma: no cover
+            raise NotFoundError("Broker not found") from e
+        target = await User.get(oid)
+        if target is None or target.role != UserRole.BROKER:
+            raise NotFoundError("Broker not found")
+        return target
+    return await assert_broker_in_scope(actor, target_broker_id)
+
+
 def max_grantable_perms(actor: User) -> dict[str, PermissionLevel]:
     """Returns the cap level for each broker-permission key. Used by the
     broker create/update endpoints to validate that a requested grant
