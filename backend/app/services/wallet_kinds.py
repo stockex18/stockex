@@ -45,6 +45,11 @@ def wallet_kind_for_segment(segment_type: str | None) -> str:
         return CRYPTO
     if s.startswith("CDS") or "FOREX" in s:
         return FOREX
+    # International commodities (gold / silver / crude spot, Infoway) trade
+    # from the Forex wallet, not NSE (client, 18 Dec 2026). MCX is matched
+    # above, so only the international COMMODITIES segment lands here.
+    if s.startswith("COMMODIT"):
+        return FOREX
     # NSE_*, BSE_*, NFO, and anything else → the default equity/derivatives bucket.
     return NSE_BSE
 

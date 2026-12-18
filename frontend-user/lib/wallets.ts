@@ -35,5 +35,7 @@ export function walletKindForSegment(segment: string | null | undefined): Wallet
   if (s.startsWith("MCX")) return "MCX";
   if (s.startsWith("CRYPTO")) return "CRYPTO";
   if (s.startsWith("CDS") || s.includes("FOREX")) return "FOREX";
+  // International commodities trade from the Forex wallet (client, 18 Dec 2026).
+  if (s.startsWith("COMMODIT")) return "FOREX";
   return "NSE_BSE";
 }
