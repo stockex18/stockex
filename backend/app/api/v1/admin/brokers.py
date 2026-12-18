@@ -636,8 +636,12 @@ async def broker_report(broker_id: str, actor: CurrentAdmin):
     "/brokers/{broker_id}/impersonate", response_model=APIResponse[dict]
 )
 async def impersonate_broker(broker_id: str, actor: CurrentAdmin):
-    """Mint admin-side tokens for the target broker. Actor must own them
-    (super-admin: top-pool only; admin: their pool; broker: subtree)."""
+    """Mint admin-side tokens for the target broker. Admin: their pool;
+    broker: their subtree; super admin: ANY broker, including those in an
+    admin's pool (client, 18 Dec 2026 - "login to the broker account, just
+    as the super admin can log in to an admin account"). The super admin
+    could already reach them through the owning admin's session, so this
+    adds no reach, only a step less. Audited as IMPERSONATE either way."""
     from app.core.config import settings as cfg
     from app.core.redis_client import cache_set
     from app.core.security import (
@@ -649,7 +653,7 @@ async def impersonate_broker(broker_id: str, actor: CurrentAdmin):
     from app.models.audit_log import AuditAction
     from app.services.audit_service import log_event
 
-    target = await assert_broker_in_scope(actor, broker_id)
+    target = await assert_broker_visible(actor, broker_id)
 
     access = create_access_token(
         user_id=str(target.id),
