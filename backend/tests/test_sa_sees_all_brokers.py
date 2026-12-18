@@ -31,7 +31,9 @@ def test_only_the_super_admin_can_ask_for_all_admins():
 def test_reads_use_visible_writes_keep_scope():
     for fn in (api.get_broker, api.broker_report, api.list_broker_subtree_users):
         assert "assert_broker_visible(" in inspect.getsource(fn), fn.__name__
-    for fn in (api.impersonate_broker, api.delete_broker):
+    # login-as: the super admin may enter any broker (client, 18 Dec 2026)
+    assert "assert_broker_visible(" in inspect.getsource(api.impersonate_broker)
+    for fn in (api.delete_broker, api.update_broker, api.block_broker):
         src = inspect.getsource(fn)
         assert "assert_broker_visible(" not in src, fn.__name__
 

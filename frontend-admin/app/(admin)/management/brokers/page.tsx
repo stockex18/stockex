@@ -266,8 +266,8 @@ export default function BrokersPage() {
   }
 
   const adminName = new Map(adminsList.map((a) => [a.id, `${a.full_name} (${a.user_code})`]));
-  // A broker in an admin's pool: the super admin can view it, but only the
-  // owning admin can change it (the server refuses the writes).
+  // A broker in an admin's pool: the super admin can view it and log in as
+  // it, but only the owning admin can change it (the server refuses writes).
   const viewOnly = (r: any) => isSuperAdmin && !!r.assigned_admin_id;
 
   const cols: Column<any>[] = [
@@ -358,6 +358,10 @@ export default function BrokersPage() {
             </DropdownMenuTrigger>
             {viewOnly(r) ? (
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => loginAs(r)}>
+                <LogIn className="size-4 text-primary" />
+                Login
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => router.push(`/management/brokers/${r.id}`)}
               >

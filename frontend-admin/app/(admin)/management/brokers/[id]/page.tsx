@@ -159,14 +159,10 @@ export default function BrokerDetailPage() {
             >
               <ArrowLeft className="size-4" /> Back
             </Button>
-            {/* Super admin viewing an admin's broker: view only - login-as is
-                for the owning admin (the server refuses it). */}
-            {!(admin?.role === "SUPER_ADMIN" && broker?.assigned_admin_id) && (
-              <Button onClick={loginAsBroker} disabled={loggingIn || !broker}>
-                <LogIn className="size-4" />
-                {loggingIn ? "Signing in…" : "Login as"}
-              </Button>
-            )}
+            <Button onClick={loginAsBroker} disabled={loggingIn || !broker}>
+              <LogIn className="size-4" />
+              {loggingIn ? "Signing in…" : "Login as"}
+            </Button>
           </div>
         }
       />
