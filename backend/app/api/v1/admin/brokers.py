@@ -22,8 +22,11 @@ from fastapi import APIRouter, HTTPException
 
 from app.core.dependencies import (
     CurrentAdmin,
+    SuperAdmin,
     assert_broker_in_scope,
     assert_broker_visible,
+    count_broker_sub_brokers,
+    count_broker_subtree_real_clients,
     max_grantable_perms,
     require_perm,
 )
@@ -99,6 +102,10 @@ async def _ser_broker(b: User) -> BrokerDTO:
         assigned_broker_id=str(b.assigned_broker_id) if b.assigned_broker_id else None,
         brand_name=getattr(b, "broker_brand_name", None),
         created_at=b.created_at,
+        sub_broker_count=await count_broker_sub_brokers(b.id),
+        real_id_limit=getattr(b, "real_id_limit", None),
+        real_user_count=await count_broker_subtree_real_clients(b.id),
+        trading_referral_enabled=bool(getattr(b, "trading_referral_enabled", True)),
     )
 
 
@@ -209,8 +216,20 @@ async def create_broker(payload: CreateBrokerRequest, actor: CurrentAdmin):
         if not PermissionLevel.at_least(cur, PermissionLevel.EDIT):
             raise HTTPException(status_code=403, detail="Sub-brokers EDIT required")
 
+    # Super admin creating a SUB-broker under an existing broker: the new row
+    # is built exactly as if that broker had created it (chain, permission
+    # cap, inherited settings); the super admin is recorded as the actor.
+    creator = actor
+    if payload.parent_broker_id is not None:
+        if actor.role != UserRole.SUPER_ADMIN:
+            raise HTTPException(
+                status_code=403, detail="Only the super admin can pick a parent broker"
+            )
+        creator = await assert_broker_in_scope(actor, payload.parent_broker_id)
+
     b = await svc.create_broker(
-        creator=actor,
+        creator=creator,
+        audit_actor=actor,
         email=payload.email,
         mobile=payload.mobile,
         password=payload.password,
@@ -218,7 +237,9 @@ async def create_broker(payload: CreateBrokerRequest, actor: CurrentAdmin):
         permissions=payload.permissions,
         pnl_share_pct=payload.pnl_share_pct,
         brokerage_share_pct=payload.brokerage_share_pct,
-        assigned_admin_id=payload.assigned_admin_id,
+        assigned_admin_id=(
+            payload.assigned_admin_id if payload.parent_broker_id is None else None
+        ),
         is_fixed_brokerage=payload.is_fixed_brokerage,
         fixed_brokerage_unit=payload.fixed_brokerage_unit,
         fixed_brokerage_rate=payload.fixed_brokerage_rate,
@@ -294,6 +315,34 @@ async def update_broker_fixed_brokerage(
     b = await svc.set_broker_fixed_brokerage(
         actor, broker_id, payload.is_fixed_brokerage,
         payload.fixed_brokerage_unit, payload.fixed_brokerage_rate,
+    )
+    return APIResponse(data=await _ser_broker(b))
+
+
+@router.put("/brokers/{broker_id}/real-id-limit", response_model=APIResponse[BrokerDTO])
+async def set_broker_real_id_limit(broker_id: str, payload: dict, admin: SuperAdmin):
+    """Super admin caps how many REAL client IDs a broker's subtree may hold -
+    the broker twin of the sub-admins "Set ID count". `limit` null = unlimited."""
+    raw = payload.get("limit")
+    if raw in (None, ""):
+        limit = None
+    else:
+        try:
+            limit = int(raw)
+        except (TypeError, ValueError) as e:
+            raise HTTPException(status_code=400, detail="limit must be a whole number") from e
+        if limit < 0:
+            raise HTTPException(status_code=400, detail="limit must be 0 or more")
+    b = await svc.set_broker_flag(admin, broker_id, "real_id_limit", limit)
+    return APIResponse(data=await _ser_broker(b))
+
+
+@router.put("/brokers/{broker_id}/trading-referral", response_model=APIResponse[BrokerDTO])
+async def set_broker_trading_referral(broker_id: str, payload: dict, admin: SuperAdmin):
+    """Super admin switches trading-referral income on / off for a broker's
+    whole subtree - the broker twin of the sub-admins switch."""
+    b = await svc.set_broker_flag(
+        admin, broker_id, "trading_referral_enabled", bool(payload.get("enabled"))
     )
     return APIResponse(data=await _ser_broker(b))
 

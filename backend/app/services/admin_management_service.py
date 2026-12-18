@@ -444,10 +444,19 @@ async def count_real_users(sub_admin_id: PydanticObjectId) -> int:
     return await count_admin_pool_real_clients(sub_admin_id)
 
 
-async def assert_real_id_room(admin_id: PydanticObjectId | None, *, for_client: bool = False) -> None:
+async def assert_real_id_room(
+    admin_id: PydanticObjectId | None,
+    *,
+    for_client: bool = False,
+    broker_id: PydanticObjectId | None = None,
+) -> None:
     """Refuse a NEW real client ID when the owning admin's pool is at its
-    `real_id_limit`. No-op for the platform pool (no admin), a super-admin
-    owner, or an admin without a limit."""
+    `real_id_limit`, or when the client's broker - or any broker above it -
+    is at ITS `real_id_limit` (client, 18 Dec 2026: brokers get the admins'
+    "Set ID count"). No-op for the platform pool, a super-admin owner, and
+    anyone without a limit."""
+    if broker_id is not None:
+        await _assert_broker_id_room(broker_id, for_client=for_client)
     if admin_id is None:
         return
     owner = await User.get(admin_id)
@@ -468,6 +477,32 @@ async def assert_real_id_room(admin_id: PydanticObjectId | None, *, for_client: 
                 else f"Real ID limit reached ({used}/{limit}). Ask the super admin to raise it."
             ),
         )
+
+
+async def _assert_broker_id_room(broker_id: PydanticObjectId, *, for_client: bool) -> None:
+    from fastapi import HTTPException
+
+    from app.core.dependencies import count_broker_subtree_real_clients
+
+    broker = await User.get(broker_id)
+    if broker is None or broker.role != UserRole.BROKER:
+        return
+    for bid in [broker.id, *reversed(list(broker.broker_ancestry or []))]:
+        b = broker if bid == broker.id else await User.get(bid)
+        limit = getattr(b, "real_id_limit", None) if b is not None else None
+        if limit is None:
+            continue
+        used = await count_broker_subtree_real_clients(b.id)
+        if used >= limit:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Your broker has reached its account limit. Please contact your broker."
+                    if for_client
+                    else f"Broker {b.user_code} is at its real ID limit ({used}/{limit}). "
+                    "Ask the super admin to raise it."
+                ),
+            )
 
 
 async def count_assigned_users(sub_admin_id: PydanticObjectId) -> int:

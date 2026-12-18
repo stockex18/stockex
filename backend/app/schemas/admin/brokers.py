@@ -36,6 +36,9 @@ class CreateBrokerRequest(BaseModel):
     # pool (assigned_admin_id = None). Admin/broker callers MUST leave this
     # null — service layer rejects mismatch with their natural chain.
     assigned_admin_id: PydanticObjectId | None = None
+    # Super-admin only: create the new broker as a SUB-broker of this broker
+    # (same chain as if that broker had created it).
+    parent_broker_id: PydanticObjectId | None = None
     # Optional opening float given by the creator (SA → kuber/main, admin →
     # own float) at creation. Credits the new broker's Wallet.available_balance
     # (the float they dispense to users when ADMIN_FLOAT_ENABLED). 0 → none.
@@ -105,6 +108,11 @@ class BrokerDTO(BaseModel):
     assigned_broker_id: str | None = None
     brand_name: str | None = None
     created_at: datetime | None = None
+    # Admin-management parity (client, 18 Dec 2026)
+    sub_broker_count: int = 0
+    real_id_limit: int | None = None  # SA cap on real client IDs; None = unlimited
+    real_user_count: int = 0
+    trading_referral_enabled: bool = True
 
 
 class BrokerSettlementDTO(BaseModel):
