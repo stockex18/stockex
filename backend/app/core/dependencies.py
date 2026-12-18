@@ -322,6 +322,31 @@ async def count_admin_pool_real_clients(admin_id: PydanticObjectId) -> int:
     )
 
 
+async def count_broker_subtree_real_clients(broker_id: PydanticObjectId) -> int:
+    """Real (non-demo, not closed) client IDs anywhere under a broker - the
+    figure a broker's `real_id_limit` caps."""
+    return await User.get_motor_collection().count_documents(
+        {
+            "broker_ancestry": broker_id,
+            "role": {"$nin": _NON_CLIENT_ROLES},
+            "status": {"$ne": UserStatus.CLOSED.value},
+            "is_demo": {"$ne": True},
+        }
+    )
+
+
+async def count_broker_sub_brokers(broker_id: PydanticObjectId) -> int:
+    """Sub-broker login accounts at any depth under a broker, excluding CLOSED
+    - the broker counterpart of `count_admin_pool_brokers`."""
+    return await User.get_motor_collection().count_documents(
+        {
+            "broker_ancestry": broker_id,
+            "role": UserRole.BROKER.value,
+            "status": {"$ne": UserStatus.CLOSED.value},
+        }
+    )
+
+
 async def count_admin_pool_brokers(admin_id: PydanticObjectId) -> int:
     """Broker + sub-broker LOGIN accounts under an ADMIN-role sub-admin
     (every BROKER-role row in their pool, any depth), excluding CLOSED.
@@ -483,8 +508,9 @@ async def assert_broker_in_scope(
     """Ownership check when an actor mutates a broker record.
 
     Rules:
-      - SUPER_ADMIN: target broker must be in super-admin's pool
-        (assigned_admin_id IS NULL)
+      - SUPER_ADMIN: any broker, including those in an admin's pool (client,
+        18 Dec 2026: the super admin manages brokers the way it manages
+        admins). Every write is audited.
       - ADMIN: target broker's assigned_admin_id == admin.id
       - BROKER: target broker is in actor's subtree (actor.id in
         target.broker_ancestry)
@@ -497,10 +523,6 @@ async def assert_broker_in_scope(
     if target is None or target.role != UserRole.BROKER:
         raise NotFoundError("Broker not found")
     if actor.role == UserRole.SUPER_ADMIN:
-        if target.assigned_admin_id is not None:
-            raise InsufficientPermissionsError(
-                "Broker is under a sub-admin's pool"
-            )
         return target
     if actor.role == UserRole.ADMIN:
         if target.assigned_admin_id != actor.id:

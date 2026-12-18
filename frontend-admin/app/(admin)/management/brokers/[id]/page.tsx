@@ -168,12 +168,19 @@ export default function BrokerDetailPage() {
       />
 
       {/* Top stats grid */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5">
         <StatCard
           icon={<Users className="size-4" />}
           label="Direct users"
           value={String(data?.user_count ?? 0)}
           sub={`${data?.active_user_count ?? 0} active · ${data?.subtree_user_count ?? 0} subtree`}
+          loading={isFetching && !data}
+        />
+        <StatCard
+          icon={<Users className="size-4" />}
+          label="Sub-brokers"
+          value={String(broker?.sub_broker_count ?? 0)}
+          sub="login accounts"
           loading={isFetching && !data}
         />
         <StatCard

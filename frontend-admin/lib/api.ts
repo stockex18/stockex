@@ -1406,10 +1406,17 @@ export const BrokerMgmtAPI = {
     /** Required: female clients join female brokers only. */
     gender: "MALE" | "FEMALE";
     assigned_admin_id?: string;
+    /** Super admin only: create as a sub-broker of this broker. */
+    parent_broker_id?: string;
     is_fixed_brokerage?: boolean;
     fixed_brokerage_unit?: string;
     fixed_brokerage_rate?: number | string;
   }) => unwrap<any>(api.post("/admin/management/brokers", body)),
+  // Super admin only - broker twins of the sub-admin switches.
+  setRealIdLimit: (id: string, limit: number | null) =>
+    unwrap<any>(api.put(`/admin/management/brokers/${id}/real-id-limit`, { limit })),
+  setTradingReferral: (id: string, enabled: boolean) =>
+    unwrap<any>(api.put(`/admin/management/brokers/${id}/trading-referral`, { enabled })),
   update: (id: string, body: { full_name?: string }) =>
     unwrap<any>(api.put(`/admin/management/brokers/${id}`, body)),
   updatePermissions: (id: string, permissions: Record<string, "OFF" | "VIEW" | "EDIT">) =>

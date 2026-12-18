@@ -59,10 +59,10 @@ def test_the_platform_pool_and_a_super_admin_owner_are_never_capped(pool):
 
 def test_every_place_a_real_id_is_born_asks():
     create = inspect.getsource(admin_users.create_user)
-    assert "await assert_real_id_room(assigned_admin_id)" in create
+    assert "await assert_real_id_room(assigned_admin_id, broker_id=assigned_broker_id)" in create
     assert "if not make_demo and admin.role != UserRole.SUPER_ADMIN:" in create
     update = inspect.getsource(admin_users.update_user)
-    assert "await assert_real_id_room(u.assigned_admin_id)" in update
+    assert "await assert_real_id_room(u.assigned_admin_id, broker_id=u.assigned_broker_id)" in update
     convert = inspect.getsource(profile.convert_to_real)
-    assert "await assert_real_id_room(user.assigned_admin_id, for_client=True)" in convert
+    assert "user.assigned_admin_id, for_client=True, broker_id=user.assigned_broker_id" in convert
     assert convert.index("assert_real_id_room") < convert.index("convert_demo_to_real")

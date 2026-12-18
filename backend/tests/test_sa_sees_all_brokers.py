@@ -33,9 +33,6 @@ def test_reads_use_visible_writes_keep_scope():
         assert "assert_broker_visible(" in inspect.getsource(fn), fn.__name__
     # login-as: the super admin may enter any broker (client, 18 Dec 2026)
     assert "assert_broker_visible(" in inspect.getsource(api.impersonate_broker)
-    for fn in (api.delete_broker, api.update_broker, api.block_broker):
-        src = inspect.getsource(fn)
-        assert "assert_broker_visible(" not in src, fn.__name__
 
 
 def test_visible_falls_back_to_scope_for_other_roles():

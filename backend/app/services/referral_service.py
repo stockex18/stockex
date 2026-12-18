@@ -305,6 +305,12 @@ async def credit_referral_trading_reward(
                 owning_admin, "trading_referral_enabled", True
             ):
                 return
+        # The same switch on a broker (client, 18 Dec 2026): OFF on the
+        # client's broker, or on any broker above it, stops it for that subtree.
+        for _bid in getattr(referred, "broker_ancestry", None) or []:
+            _b = await User.get(_bid)
+            if _b is not None and not getattr(_b, "trading_referral_enabled", True):
+                return
         referrer_id = referred.referred_by
         seg = _segment_of_instrument(instrument_segment)
 

@@ -588,7 +588,7 @@ async def create_user(
     if not make_demo and admin.role != UserRole.SUPER_ADMIN:
         from app.services.admin_management_service import assert_real_id_room
 
-        await assert_real_id_room(assigned_admin_id)
+        await assert_real_id_room(assigned_admin_id, broker_id=assigned_broker_id)
 
     user = await user_service.create_user(
         email=payload.email,
@@ -677,7 +677,7 @@ async def update_user(
     if payload.get("is_demo") is False and u.is_demo and admin.role != UserRole.SUPER_ADMIN:
         from app.services.admin_management_service import assert_real_id_room
 
-        await assert_real_id_room(u.assigned_admin_id)
+        await assert_real_id_room(u.assigned_admin_id, broker_id=u.assigned_broker_id)
     for k in ("full_name", "photo_url", "is_demo"):
         if k in payload and payload[k] is not None:
             setattr(u, k, payload[k])

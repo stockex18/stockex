@@ -125,6 +125,7 @@ async def create_broker(
     fixed_brokerage_unit: str | None = None,
     fixed_brokerage_rate: Decimal | None = None,
     brand_name: str | None = None,
+    audit_actor: User | None = None,
 ) -> User:
     """Mints a new BROKER row. Validates permission cap, sets the ownership
     chain, and writes an audit log.
@@ -224,7 +225,7 @@ async def create_broker(
         action=AuditAction.BROKER_CREATE,
         entity_type="User",
         entity_id=new.id,
-        actor_id=creator.id,
+        actor_id=(audit_actor or creator).id,
         target_user_id=new.id,
         new_values={
             "permissions": permissions.model_dump(),
@@ -234,6 +235,31 @@ async def create_broker(
         },
     )
     return new
+
+
+async def set_broker_flag(
+    actor: User, broker_id: str | PydanticObjectId, field: str, value: Any
+) -> User:
+    """Super-admin switches on a broker that mirror the sub-admin ones
+    (`real_id_limit`, `trading_referral_enabled`). Audited with old / new."""
+    from app.core.dependencies import assert_broker_in_scope
+
+    if field not in ("real_id_limit", "trading_referral_enabled"):
+        raise ValidationFailedError(f"Unknown broker setting {field}")
+    b = await assert_broker_in_scope(actor, broker_id)
+    old = getattr(b, field, None)
+    setattr(b, field, value)
+    await b.save()
+    await log_event(
+        action=AuditAction.UPDATE,
+        entity_type="User",
+        entity_id=b.id,
+        actor_id=actor.id,
+        target_user_id=b.id,
+        old_values={field: old},
+        new_values={field: value},
+    )
+    return b
 
 
 async def get_broker_or_404(broker_id: str | PydanticObjectId) -> User:

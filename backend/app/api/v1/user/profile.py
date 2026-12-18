@@ -84,7 +84,9 @@ async def convert_to_real(user: CurrentUser):
     from app.services.admin_management_service import assert_real_id_room
 
     # A real ID counts against the owning admin's cap (super-admin sets it).
-    await assert_real_id_room(user.assigned_admin_id, for_client=True)
+    await assert_real_id_room(
+        user.assigned_admin_id, for_client=True, broker_id=user.assigned_broker_id
+    )
 
     res = await demo_service.convert_demo_to_real(user)
     if not res.get("converted"):

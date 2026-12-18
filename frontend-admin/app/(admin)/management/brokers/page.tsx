@@ -17,6 +17,9 @@ import {
   EyeOff,
   KeyRound,
   Trash2,
+  IdCard,
+  Gift,
+  UserPlus,
 } from "lucide-react";
 
 import { BrokerMgmtAPI, ManagementAPI, setTokens } from "@/lib/api";
@@ -109,6 +112,10 @@ export default function BrokersPage() {
   // three-dot menu without bouncing through user.py reset flows.
   const [resetPwTarget, setResetPwTarget] = useState<{ id: string; label: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
+  // Super admin: the admin-management extras, broker edition (client, 18 Dec 2026).
+  const [createSubFor, setCreateSubFor] = useState<{ id: string; name: string } | null>(null);
+  const [idLimitTarget, setIdLimitTarget] = useState<{ id: string; label: string; used: number } | null>(null);
+  const [idLimitValue, setIdLimitValue] = useState("");
   const [segSettingsFor, setSegSettingsFor] = useState<{ id: string; name: string } | null>(null);
   const [newPw, setNewPw] = useState("");
   const [showNewPw, setShowNewPw] = useState(false);
@@ -179,6 +186,25 @@ export default function BrokersPage() {
     // The 409 body explains exactly what still hangs off the broker
     // (clients / sub-brokers / wallet funds) — show it as-is, and keep the
     // dialog open so the admin can go clear it and retry.
+    onError: (e: any) => toast.error(e.message),
+  });
+  const idLimitMut = useMutation({
+    mutationFn: ({ id, limit }: { id: string; limit: number | null }) =>
+      BrokerMgmtAPI.setRealIdLimit(id, limit),
+    onSuccess: (_d, v) => {
+      toast.success(v.limit === null ? "Real IDs: unlimited" : `Real ID limit set to ${v.limit}`);
+      setIdLimitTarget(null);
+      qc.invalidateQueries({ queryKey: ["admin", "brokers"] });
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+  const referralMut = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      BrokerMgmtAPI.setTradingReferral(id, enabled),
+    onSuccess: (_d, v) => {
+      toast.success(`Trading referral ${v.enabled ? "ON" : "OFF"}`);
+      qc.invalidateQueries({ queryKey: ["admin", "brokers"] });
+    },
     onError: (e: any) => toast.error(e.message),
   });
   const resetPwMut = useMutation({
@@ -266,9 +292,6 @@ export default function BrokersPage() {
   }
 
   const adminName = new Map(adminsList.map((a) => [a.id, `${a.full_name} (${a.user_code})`]));
-  // A broker in an admin's pool: the super admin can view it and log in as
-  // it, but only the owning admin can change it (the server refuses writes).
-  const viewOnly = (r: any) => isSuperAdmin && !!r.assigned_admin_id;
 
   const cols: Column<any>[] = [
     { key: "user_code", header: "Code" },
@@ -319,6 +342,7 @@ export default function BrokersPage() {
       header: "Users",
       render: (r) => `${r.user_count} (${r.subtree_user_count} subtree)`,
     },
+    { key: "sub_broker_count", header: "Sub-brokers", render: (r) => r.sub_broker_count ?? 0 },
     {
       key: "status",
       header: "Status",
@@ -356,20 +380,6 @@ export default function BrokersPage() {
                 <MoreVertical className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            {viewOnly(r) ? (
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => loginAs(r)}>
-                <LogIn className="size-4 text-primary" />
-                Login
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => router.push(`/management/brokers/${r.id}`)}
-              >
-                <Eye className="size-4" />
-                View {noun.toLowerCase()} profile
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-            ) : (
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => loginAs(r)}>
                 <LogIn className="size-4 text-primary" />
@@ -393,6 +403,44 @@ export default function BrokersPage() {
                 <Layers className="size-4 text-primary" />
                 Segment settings
               </DropdownMenuItem>
+              {isSuperAdmin && (
+                <>
+                  <DropdownMenuItem
+                    onSelect={() => setCreateSubFor({ id: r.id, name: r.full_name || r.user_code })}
+                  >
+                    <UserPlus className="size-4 text-primary" />
+                    Create sub-broker
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setIdLimitTarget({
+                        id: r.id,
+                        label: r.full_name || r.user_code || "broker",
+                        used: Number(r.real_user_count ?? 0),
+                      });
+                      setIdLimitValue(r.real_id_limit == null ? "" : String(r.real_id_limit));
+                    }}
+                  >
+                    <IdCard className="size-4 text-sky-500" />
+                    Set ID count · {Number(r.real_user_count ?? 0)}/
+                    {r.real_id_limit == null ? "∞" : r.real_id_limit}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      referralMut.mutate({ id: r.id, enabled: r.trading_referral_enabled === false })
+                    }
+                  >
+                    <Gift
+                      className={
+                        r.trading_referral_enabled === false
+                          ? "size-4 text-muted-foreground"
+                          : "size-4 text-emerald-500"
+                      }
+                    />
+                    Trading referral · {r.trading_referral_enabled === false ? "OFF" : "ON"}
+                  </DropdownMenuItem>
+                </>
+              )}
               {r.status === "ACTIVE" ? (
                 <DropdownMenuItem onSelect={() => blockMut.mutate(r.id)}>
                   <ShieldOff className="size-4 text-red-500" />
@@ -431,7 +479,6 @@ export default function BrokersPage() {
                 Delete {noun.toLowerCase()}
               </DropdownMenuItem>
             </DropdownMenuContent>
-            )}
           </DropdownMenu>
         </div>
       ),
@@ -485,6 +532,75 @@ export default function BrokersPage() {
           onRowClick={(r) => router.push(`/management/brokers/${r.id}`)}
         />
       </div>
+
+      {isSuperAdmin && (
+        <CreateBrokerDialog
+          open={!!createSubFor}
+          onOpenChange={(o) => !o && setCreateSubFor(null)}
+          cap={cap}
+          noun="Sub-broker"
+          isSuperAdmin={isSuperAdmin}
+          adminsList={adminsList}
+          parentBroker={createSubFor}
+          onCreated={() => qc.invalidateQueries({ queryKey: ["admin", "brokers"] })}
+        />
+      )}
+
+      <Dialog open={!!idLimitTarget} onOpenChange={(o) => !o && setIdLimitTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Set ID count</DialogTitle>
+          </DialogHeader>
+          {idLimitTarget && (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                How many <span className="font-semibold text-foreground">real</span> client IDs{" "}
+                <span className="font-semibold text-foreground">{idLimitTarget.label}</span> can have — counting
+                every client under them and their sub-brokers, and demos that switch to real. Demo IDs
+                don&apos;t count.
+              </p>
+              <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+                Real IDs in use now: <span className="font-bold text-foreground">{idLimitTarget.used}</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Max real IDs</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  placeholder="Blank = unlimited"
+                  value={idLimitValue}
+                  onChange={(e) => setIdLimitValue(e.target.value.replace(/[^0-9]/g, ""))}
+                  autoFocus
+                />
+                {idLimitValue !== "" && Number(idLimitValue) < idLimitTarget.used && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Below the {idLimitTarget.used} already in use: nobody is removed, but no new real ID can be
+                    made until they are under the limit.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIdLimitTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={idLimitMut.isPending}
+              onClick={() =>
+                idLimitTarget &&
+                idLimitMut.mutate({
+                  id: idLimitTarget.id,
+                  limit: idLimitValue === "" ? null : Number(idLimitValue),
+                })
+              }
+            >
+              {idLimitMut.isPending ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <CreateBrokerDialog
         open={creating}
@@ -758,6 +874,7 @@ function CreateBrokerDialog({
   isSuperAdmin,
   adminsList,
   onCreated,
+  parentBroker = null,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -766,6 +883,8 @@ function CreateBrokerDialog({
   isSuperAdmin: boolean;
   adminsList: Array<{ id: string; full_name: string; user_code: string }>;
   onCreated: () => void;
+  /** Super admin creating a sub-broker under this broker. */
+  parentBroker?: { id: string; name: string } | null;
 }) {
   const [gender, setGender] = useState<BrokerGender | "">("");
   const [form, setForm] = useState({
@@ -815,7 +934,8 @@ function CreateBrokerDialog({
         pnl_share_pct: form.pnl_share_pct,
         brokerage_share_pct: form.brokerage_share_pct,
         opening_fund: Number(form.opening_fund) || 0,
-        assigned_admin_id: selectedAdminId || undefined,
+        assigned_admin_id: parentBroker ? undefined : selectedAdminId || undefined,
+        parent_broker_id: parentBroker?.id,
         // Account 2 fixed-brokerage is a FLAG now — per-segment rate is frozen
         // from the node's Brokerage segment settings (seeded at create).
         is_fixed_brokerage: form.is_fixed_brokerage,
@@ -846,7 +966,10 @@ function CreateBrokerDialog({
       */}
       <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-2xl flex-col gap-0 p-0">
         <DialogHeader className="border-b border-border px-5 py-4">
-          <DialogTitle>New {noun.toLowerCase()}</DialogTitle>
+          <DialogTitle>
+            New {noun.toLowerCase()}
+            {parentBroker ? ` under ${parentBroker.name}` : ""}
+          </DialogTitle>
         </DialogHeader>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 scrollbar-thin">
@@ -946,7 +1069,7 @@ function CreateBrokerDialog({
                 Float the broker can dispense to users (0 = none)
               </p>
             </div>
-            {isSuperAdmin && (
+            {isSuperAdmin && !parentBroker && (
               <div className="space-y-1.5 sm:col-span-2">
                 <Label>Assign to admin (optional — leave empty for platform pool)</Label>
                 <select
