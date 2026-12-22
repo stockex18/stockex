@@ -165,17 +165,27 @@ async def test_the_user_settings_api_sends_the_days_times(calendar, monkeypatch)
     async def no_cache(*a, **k):
         return None
 
+    async def nothing_switched_off(_uid):
+        return False, set()
+
+    from types import SimpleNamespace
+
+    from app.services.games import common as games_common
+
     monkeypatch.setattr(user_settings_api, "cache_get", no_cache)
     monkeypatch.setattr(user_settings_api, "cache_set", no_cache)
+    # The pool ON/OFF switches read the DB (test_games_user_switch covers them).
+    monkeypatch.setattr(games_common, "games_off_for", nothing_switched_off)
+    user = SimpleNamespace(id="u1")
     monkeypatch.setattr(time_utils, "now_ist", lambda: _at(MUHURAT, 14, 30))
-    data = (await user_settings_api.get_settings(user=None)).data
+    data = (await user_settings_api.get_settings(user=user)).data
     assert data["nse_open_today"] is True
     assert data["nse_special_session"] == {"open": "14:20", "close": "15:30"}
     assert data["games"]["niftyUpDown"]["start_time"] == "14:20:00"
     assert data["games"]["btcUpDown"]["start_time"] == "00:00:00"
 
     monkeypatch.setattr(time_utils, "now_ist", lambda: _at(NORMAL_DAY, 10, 0))
-    data = (await user_settings_api.get_settings(user=None)).data
+    data = (await user_settings_api.get_settings(user=user)).data
     assert data["nse_open_today"] is True
     assert data["nse_special_session"] is None
     assert data["games"]["niftyUpDown"]["start_time"] == "09:15:00"

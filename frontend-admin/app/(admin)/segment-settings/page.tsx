@@ -62,8 +62,9 @@ export default function SegmentSettingsPage() {
         </div>
       )}
 
-      {/* Games: not a segment field — one ON/OFF for everyone and one per user. */}
-      {tab !== "users" && category === "games" && superAdmin && <GamesAccessPanel />}
+      {/* Games: not a segment field — ON/OFF for everyone (super admin) or for
+          this admin's / broker's own pool. */}
+      {tab !== "users" && category === "games" && <GamesAccessPanel />}
       {tab === "segments" && category !== "games" && (
         <div data-tour="seg-matrix">
           <SegmentMatrix categoryId={category} />

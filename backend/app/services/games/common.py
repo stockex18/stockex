@@ -188,18 +188,48 @@ def window_open_close_ist(
     return open_dt, close_dt
 
 
+_SWITCHES = {"games_enabled": 1, "games_disabled": 1}
+
+
+def pool_above(doc) -> list:
+    """Whose games switches sit above this user / broker: their admin and
+    every broker in their chain. Takes a raw document or a User."""
+    get = doc.get if isinstance(doc, dict) else (lambda k: getattr(doc, k, None))
+    return [x for x in [get("assigned_admin_id"), *(get("broker_ancestry") or [])] if x]
+
+
+async def off_among(ids) -> tuple[bool, set[str]]:
+    """(all games off, game keys off) across these users' own switches."""
+    ids = [i for i in ids if i]
+    all_off, keys = False, set()
+    if not ids:
+        return all_off, keys
+    async for d in User.get_motor_collection().find({"_id": {"$in": ids}}, _SWITCHES):
+        all_off = all_off or d.get("games_enabled", True) is False
+        keys |= set(d.get("games_disabled") or [])
+    return all_off, keys
+
+
+async def games_off_for(user_id) -> tuple[bool, set[str]]:
+    """(all games off, game keys off) for this user: their own switches and
+    those of every pool above them — their admin and each broker in their
+    chain (operator, 22 Dec: admin / broker switch games for their own pool)."""
+    u = await User.get_motor_collection().find_one(
+        {"_id": user_id}, {"assigned_admin_id": 1, "broker_ancestry": 1})
+    if u is None:
+        return False, set()
+    return await off_among([user_id, *pool_above(u)])
+
+
 async def assert_can_play(settings, user_id, game_key: str | None = None) -> None:
-    """The one gate every game bet passes: games switched on for everyone
-    (and not in maintenance), for THIS user, and THIS game for this user
-    (operator, 22 Dec: Segment Settings → Games / Users → Games). The game's
-    own platform switch (GameConfig.enabled) is checked by each game."""
+    """The one gate every game bet passes: games on for everyone (and not in
+    maintenance), and on for this user, their admin's pool and each broker's
+    pool above them — all games, and this game. The game's own platform
+    switch (GameConfig.enabled) is checked by each game."""
     if not settings.games_enabled or settings.maintenance_mode:
         raise GameDisabledError("Games are currently unavailable")
-    u = await User.get_motor_collection().find_one(
-        {"_id": user_id}, {"games_enabled": 1, "games_disabled": 1})
-    if u is None:
-        return
-    if u.get("games_enabled", True) is False:
+    all_off, keys = await games_off_for(user_id)
+    if all_off:
         raise GameDisabledError("Games are turned off for your account")
-    if game_key and game_key in (u.get("games_disabled") or []):
+    if game_key and game_key in keys:
         raise GameDisabledError("This game is turned off for your account")

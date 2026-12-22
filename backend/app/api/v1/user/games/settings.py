@@ -37,6 +37,7 @@ async def get_settings(user: CurrentUser):
     # session's times for a banner (null on a normal day).
     from app.models.games.settings import GameConfig
     from app.services.games.common import (
+        games_off_for,
         is_nifty_game,
         nse_closed_on,
         nse_special_session_for_games,
@@ -63,14 +64,13 @@ async def get_settings(user: CurrentUser):
             else None
         ),
     }
-    # This user switched off by the super admin (Segment Settings → Games):
-    # the app shows the games as closed, with the reason.
-    if getattr(user, "games_enabled", True) is False:
+    # Switched off for this user — by the super admin, their admin or a broker
+    # above them (Segment Settings → Games): the app shows games closed, or
+    # those games' cards as off (it reads each game's `enabled`).
+    all_off, off = await games_off_for(user.id)
+    if all_off:
         cached["games_enabled"] = False
         cached["maintenance_message"] = "Games are turned off for your account."
-    # Single games turned off for this user (Users → Games): the app reads each
-    # game's `enabled`, so those cards show as off.
-    off = set(getattr(user, "games_disabled", None) or [])
     if off:
         cached["games"] = {
             k: ({**v, "enabled": False} if k in off else v) for k, v in cached["games"].items()

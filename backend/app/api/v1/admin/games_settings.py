@@ -5,14 +5,15 @@ from __future__ import annotations
 from typing import Any
 
 from beanie import PydanticObjectId
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
-from app.core.dependencies import SuperAdmin
+from app.core.dependencies import SuperAdmin, assert_user_in_scope, require_perm
 from app.models.games.settings import GAME_KEYS, GameConfig, GameSettings
 from app.models.games.transfer import GamesWithdrawalRequest, GamesWithdrawalStatus
 from app.models.user import User, UserRole
 from app.schemas.common import APIResponse
 from app.services.games import ids, wallet_service
+from app.services.games.common import off_among, pool_above
 
 router = APIRouter(prefix="/games", tags=["admin-games"])
 
@@ -96,52 +97,79 @@ async def toggle_all(payload: dict, _: SuperAdmin):
     return APIResponse(data={"games_enabled": enabled})
 
 
-def _user_oid(user_id: str) -> PydanticObjectId:
-    try:
-        return PydanticObjectId(user_id)
-    except Exception as e:  # noqa: BLE001 — malformed id
-        raise HTTPException(status_code=404, detail="User not found") from e
+def _switch_update(payload: dict) -> tuple[dict, str | None, bool]:
+    """`{"enabled"}` = all games; `{"game", "enabled"}` = one game."""
+    enabled = bool(payload.get("enabled", True))
+    game = payload.get("game")
+    if game is None:
+        return {"$set": {"games_enabled": enabled}}, None, enabled
+    key = ids.settings_key(str(game))
+    if key not in GAME_KEYS:
+        raise HTTPException(status_code=404, detail="Unknown game")
+    if enabled:
+        return {"$pull": {"games_disabled": key}}, key, enabled
+    return {"$addToSet": {"games_disabled": key}}, key, enabled
 
 
-@router.get("/user-access/{user_id}", response_model=APIResponse[dict])
-async def get_user_access(user_id: str, _: SuperAdmin):
-    """Segment Settings → Users → Games: one client's games switch and each
-    game's, beside the platform's own (operator, 22 Dec)."""
-    s = await GameSettings.load_singleton()
-    u = await User.get_motor_collection().find_one(
-        {"_id": _user_oid(user_id), "role": UserRole.CLIENT.value}, {"games_enabled": 1, "games_disabled": 1})
-    if u is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    off = set(u.get("games_disabled") or [])
-    return APIResponse(data={
+async def _games_view(s: GameSettings, own: dict, above: list) -> dict:
+    """One node's switches beside the platform's and the pools' above it."""
+    above_off, above_keys = await off_among(above)
+    mine = set(own.get("games_disabled") or [])
+    return {
         "platform_enabled": s.games_enabled,
-        "user_enabled": u.get("games_enabled", True) is not False,
+        "above_enabled": not above_off,
+        "enabled": own.get("games_enabled", True) is not False,
         "games": [
             {"key": k, "platform_enabled": (s.games.get(k) or GameConfig()).enabled,
-             "user_enabled": k not in off}
+             "above_enabled": k not in above_keys, "enabled": k not in mine}
             for k in GAME_KEYS
         ],
-    })
+    }
+
+
+# Segment Settings → Users → Games: one client, by the super admin or by the
+# admin / broker whose pool they are in (operator, 22 Dec).
+@router.get("/user-access/{user_id}", response_model=APIResponse[dict])
+async def get_user_access(user_id: str, admin: User = Depends(require_perm("segment_settings", "read"))):
+    target = await assert_user_in_scope(admin, user_id)
+    s = await GameSettings.load_singleton()
+    own = {"games_enabled": target.games_enabled, "games_disabled": target.games_disabled}
+    return APIResponse(data=await _games_view(s, own, pool_above(target)))
 
 
 @router.patch("/user-access/{user_id}", response_model=APIResponse[dict])
-async def set_user_access(user_id: str, payload: dict, _: SuperAdmin):
-    """Turn games on or off for one client: all of them (`{"enabled"}`) or
-    one game (`{"game": key, "enabled"}`)."""
-    enabled = bool(payload.get("enabled", True))
-    game = payload.get("game")
-    if game is not None:
-        key = ids.settings_key(str(game))
-        if key not in GAME_KEYS:
-            raise HTTPException(status_code=404, detail="Unknown game")
-        update = {"$pull": {"games_disabled": key}} if enabled else {"$addToSet": {"games_disabled": key}}
-    else:
-        update = {"$set": {"games_enabled": enabled}}
-    r = await User.get_motor_collection().update_one(
-        {"_id": _user_oid(user_id), "role": UserRole.CLIENT.value}, update)
-    if r.matched_count == 0:
-        raise HTTPException(status_code=404, detail="User not found")
+async def set_user_access(
+    user_id: str, payload: dict, admin: User = Depends(require_perm("segment_settings", "write"))
+):
+    target = await assert_user_in_scope(admin, user_id)
+    update, game, enabled = _switch_update(payload)
+    await User.get_motor_collection().update_one({"_id": target.id}, update)
     return APIResponse(data={"id": user_id, "game": game, "enabled": enabled})
+
+
+# Segment Settings → Games for an admin / broker: games for their own pool.
+# Their switches are the same two fields on their own record; a user plays
+# only while every pool above them has the game on.
+def _pool_owner(admin: User) -> User:
+    if admin.role not in (UserRole.ADMIN, UserRole.BROKER):
+        raise HTTPException(status_code=400, detail="Only an admin or a broker has a games pool")
+    return admin
+
+
+@router.get("/pool", response_model=APIResponse[dict])
+async def get_pool(admin: User = Depends(require_perm("segment_settings", "read"))):
+    me = _pool_owner(admin)
+    s = await GameSettings.load_singleton()
+    own = {"games_enabled": me.games_enabled, "games_disabled": me.games_disabled}
+    return APIResponse(data=await _games_view(s, own, pool_above(me)))
+
+
+@router.patch("/pool", response_model=APIResponse[dict])
+async def set_pool(payload: dict, admin: User = Depends(require_perm("segment_settings", "write"))):
+    me = _pool_owner(admin)
+    update, game, enabled = _switch_update(payload)
+    await User.get_motor_collection().update_one({"_id": me.id}, update)
+    return APIResponse(data={"game": game, "enabled": enabled})
 
 
 @router.patch("/settings/maintenance", response_model=APIResponse[dict])
