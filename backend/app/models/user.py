@@ -527,6 +527,10 @@ class User(TimestampMixin):
     # (Sub-admins → 3-dot → Games). Separate from games_enabled, which the
     # admin flips for their own pool, so the admin cannot undo it.
     games_allowed: bool = True
+    # On a broker / sub-broker the same switch can be set by anyone above it
+    # (super admin, its admin, a parent broker); the role that switched it OFF,
+    # so a lower one cannot switch it back ON.
+    games_off_by: str | None = None
     # Referral tracking (first-win-per-game gate for referral rewards).
     game_referral: GameReferralStats | None = None
     # Referrer link (mirrors Stockex User.referredBy). Set at signup when a

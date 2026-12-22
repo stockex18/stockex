@@ -113,6 +113,7 @@ class BrokerDTO(BaseModel):
     real_id_limit: int | None = None  # SA cap on real client IDs; None = unlimited
     real_user_count: int = 0
     trading_referral_enabled: bool = True
+    games_allowed: bool = True  # games for this broker's whole subtree
 
 
 class BrokerSettlementDTO(BaseModel):

@@ -106,6 +106,7 @@ async def _ser_broker(b: User) -> BrokerDTO:
         real_id_limit=getattr(b, "real_id_limit", None),
         real_user_count=await count_broker_subtree_real_clients(b.id),
         trading_referral_enabled=bool(getattr(b, "trading_referral_enabled", True)),
+        games_allowed=bool(getattr(b, "games_allowed", True)),
     )
 
 
@@ -344,6 +345,14 @@ async def set_broker_trading_referral(broker_id: str, payload: dict, admin: Supe
     b = await svc.set_broker_flag(
         admin, broker_id, "trading_referral_enabled", bool(payload.get("enabled"))
     )
+    return APIResponse(data=await _ser_broker(b))
+
+
+@router.put("/brokers/{broker_id}/games-allowed", response_model=APIResponse[BrokerDTO])
+async def set_broker_games_allowed(broker_id: str, payload: dict, actor: CurrentAdmin):
+    """Games ON/OFF for a broker's / sub-broker's whole subtree, by anyone above
+    it: the super admin, its admin or a parent broker (operator, 22 Dec)."""
+    b = await svc.set_broker_games_allowed(actor, broker_id, bool(payload.get("enabled")))
     return APIResponse(data=await _ser_broker(b))
 
 

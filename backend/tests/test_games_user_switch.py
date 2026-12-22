@@ -8,10 +8,14 @@ import inspect
 import types
 
 import pytest
+from fastapi import HTTPException
 
+from app.api.v1.admin import brokers
 from app.api.v1.admin import games_settings as admin_games
 from app.api.v1.user.games import settings as user_games
-from app.core.exceptions import GameDisabledError
+from app.core.exceptions import GameDisabledError, InsufficientPermissionsError
+from app.models.user import UserRole
+from app.services import broker_management_service as bms
 from app.services.games import bracket_service, common, jackpot_service, number_service, updown_service
 
 ADMIN, BROKER, SUB, USER, OTHER = "admin", "broker", "subbroker", "user", "other"
@@ -96,6 +100,57 @@ def test_the_super_admins_switch_on_an_admin_blocks_that_pool_even_with_the_admi
     assert all_off is True
 
 
+@pytest.mark.parametrize("who", [BROKER, SUB])
+def test_a_switch_from_above_on_a_broker_or_sub_broker_blocks_its_users(monkeypatch, who):
+    _wire(monkeypatch, {who: {"games_allowed": False}})
+    with pytest.raises(GameDisabledError, match="turned off for your account"):
+        _play(_settings())
+    assert _play(_settings(), who=OTHER) is None
+
+
+def _broker_switch(monkeypatch, actor_role, off_by, allowed):
+
+    saved = {}
+
+    class _B:
+        id = "b1"
+        games_allowed = off_by is None
+        games_off_by = off_by
+
+        async def save(self):
+            saved["games_allowed"], saved["games_off_by"] = self.games_allowed, self.games_off_by
+
+    async def _scope(actor, broker_id):
+        return _B()
+
+    async def _log(**_k):
+        return None
+
+    monkeypatch.setattr(bms, "assert_broker_in_scope", _scope)
+    monkeypatch.setattr(bms, "log_event", _log)
+    actor = types.SimpleNamespace(id="a", role=UserRole(actor_role))
+    asyncio.run(bms.set_broker_games_allowed(actor, "b1", allowed))
+    return saved
+
+
+def test_a_lower_role_cannot_undo_a_higher_roles_off(monkeypatch):
+    with pytest.raises(InsufficientPermissionsError, match="super admin"):
+        _broker_switch(monkeypatch, "ADMIN", "SUPER_ADMIN", True)
+    with pytest.raises(InsufficientPermissionsError, match="the admin"):
+        _broker_switch(monkeypatch, "BROKER", "ADMIN", True)
+    assert _broker_switch(monkeypatch, "SUPER_ADMIN", "ADMIN", True) == {
+        "games_allowed": True, "games_off_by": None}
+    assert _broker_switch(monkeypatch, "BROKER", "BROKER", True)["games_allowed"] is True
+    assert _broker_switch(monkeypatch, "ADMIN", None, False) == {
+        "games_allowed": False, "games_off_by": "ADMIN"}
+
+
+def test_the_broker_switch_is_scoped_to_whoever_is_above_it():
+
+    assert "await assert_broker_in_scope(actor, broker_id)" in inspect.getsource(bms.set_broker_games_allowed)
+    assert "actor: CurrentAdmin" in inspect.getsource(brokers.set_broker_games_allowed)
+
+
 def test_the_admins_pool_panel_shows_the_super_admins_switch(monkeypatch):
     _wire(monkeypatch, {})
     s = types.SimpleNamespace(games_enabled=True, games={})
@@ -138,8 +193,6 @@ def test_admins_and_brokers_only_reach_their_own_users():
 
 
 def test_only_an_admin_or_a_broker_has_a_pool():
-    from fastapi import HTTPException
-
     with pytest.raises(HTTPException):
         admin_games._pool_owner(types.SimpleNamespace(role=admin_games.UserRole.SUPER_ADMIN))
     for role in (admin_games.UserRole.ADMIN, admin_games.UserRole.BROKER):

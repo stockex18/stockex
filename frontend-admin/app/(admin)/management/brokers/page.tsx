@@ -19,6 +19,7 @@ import {
   Trash2,
   IdCard,
   Gift,
+  Gamepad2,
   UserPlus,
 } from "lucide-react";
 
@@ -203,6 +204,19 @@ export default function BrokersPage() {
       BrokerMgmtAPI.setTradingReferral(id, enabled),
     onSuccess: (_d, v) => {
       toast.success(`Trading referral ${v.enabled ? "ON" : "OFF"}`);
+      qc.invalidateQueries({ queryKey: ["admin", "brokers"] });
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+  const gamesMut = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      BrokerMgmtAPI.setGamesAllowed(id, enabled),
+    onSuccess: (_d, v) => {
+      toast.success(
+        v.enabled
+          ? `Games ON for this ${noun.toLowerCase()}'s users`
+          : `Games OFF — no user under this ${noun.toLowerCase()} can see or play games`
+      );
       qc.invalidateQueries({ queryKey: ["admin", "brokers"] });
     },
     onError: (e: any) => toast.error(e.message),
@@ -441,6 +455,16 @@ export default function BrokersPage() {
                   </DropdownMenuItem>
                 </>
               )}
+              <DropdownMenuItem
+                onSelect={() => gamesMut.mutate({ id: r.id, enabled: r.games_allowed === false })}
+              >
+                <Gamepad2
+                  className={
+                    r.games_allowed === false ? "size-4 text-muted-foreground" : "size-4 text-emerald-500"
+                  }
+                />
+                Games · {r.games_allowed === false ? "OFF" : "ON"}
+              </DropdownMenuItem>
               {r.status === "ACTIVE" ? (
                 <DropdownMenuItem onSelect={() => blockMut.mutate(r.id)}>
                   <ShieldOff className="size-4 text-red-500" />

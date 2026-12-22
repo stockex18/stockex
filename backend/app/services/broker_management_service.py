@@ -29,6 +29,7 @@ from app.core.dependencies import (
 )
 from app.core.exceptions import (
     ConflictError,
+    InsufficientPermissionsError,
     NotFoundError,
     ValidationFailedError,
 )
@@ -258,6 +259,37 @@ async def set_broker_flag(
         target_user_id=b.id,
         old_values={field: old},
         new_values={field: value},
+    )
+    return b
+
+
+_GAMES_RANK = {UserRole.BROKER.value: 1, UserRole.ADMIN.value: 2, UserRole.SUPER_ADMIN.value: 3}
+
+
+async def set_broker_games_allowed(
+    actor: User, broker_id: str | PydanticObjectId, allowed: bool
+) -> User:
+    """Games ON/OFF for this broker's whole subtree, by anyone above it. An OFF
+    set by a higher role (super admin > admin > broker) stays until that role
+    switches it back ON."""
+    b = await assert_broker_in_scope(actor, broker_id)
+    if allowed and not b.games_allowed:
+        by = b.games_off_by or UserRole.BROKER.value
+        if _GAMES_RANK.get(by, 1) > _GAMES_RANK.get(actor.role.value, 0):
+            who = "the super admin" if by == UserRole.SUPER_ADMIN.value else "the admin"
+            raise InsufficientPermissionsError(f"Games were turned off by {who}; only they can turn them on")
+    old = b.games_allowed
+    b.games_allowed = allowed
+    b.games_off_by = None if allowed else actor.role.value
+    await b.save()
+    await log_event(
+        action=AuditAction.UPDATE,
+        entity_type="User",
+        entity_id=b.id,
+        actor_id=actor.id,
+        target_user_id=b.id,
+        old_values={"games_allowed": old},
+        new_values={"games_allowed": allowed},
     )
     return b
 

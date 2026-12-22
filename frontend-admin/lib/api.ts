@@ -1425,6 +1425,9 @@ export const BrokerMgmtAPI = {
     unwrap<any>(api.put(`/admin/management/brokers/${id}/real-id-limit`, { limit })),
   setTradingReferral: (id: string, enabled: boolean) =>
     unwrap<any>(api.put(`/admin/management/brokers/${id}/trading-referral`, { enabled })),
+  /** Games ON/OFF for a broker's / sub-broker's subtree (anyone above it). */
+  setGamesAllowed: (id: string, enabled: boolean) =>
+    unwrap<any>(api.put(`/admin/management/brokers/${id}/games-allowed`, { enabled })),
   update: (id: string, body: { full_name?: string }) =>
     unwrap<any>(api.put(`/admin/management/brokers/${id}`, body)),
   updatePermissions: (id: string, permissions: Record<string, "OFF" | "VIEW" | "EDIT">) =>
