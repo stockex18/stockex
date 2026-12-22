@@ -258,6 +258,7 @@ async def get_broker_search_hidden(admin: CurrentAdmin):
     `hidden_signup_admin_ids` → which ADMINS a new broker may sign up under.
     `hidden_user_signup_admin_ids` → which ADMINS a user may pick at signup.
     `user_signup_admin_picker` → is that "Choose your admin" field shown at all.
+    `hidden_broker_ids`       → single BROKERS kept out of the user signup search.
     """
     _require_super_admin(admin)
     from app.services import broker_search_service
@@ -265,6 +266,7 @@ async def get_broker_search_hidden(admin: CurrentAdmin):
     return APIResponse(
         data={
             "hidden_admin_ids": await broker_search_service.get_hidden_admin_ids(),
+            "hidden_broker_ids": await broker_search_service.get_hidden_broker_ids(),
             "hidden_signup_admin_ids": (
                 await broker_search_service.get_hidden_signup_admin_ids()
             ),
@@ -294,6 +296,7 @@ async def set_broker_search_hidden(payload: dict, admin: CurrentAdmin):
             "hidden_admin_ids",
             "hidden_signup_admin_ids",
             "hidden_user_signup_admin_ids",
+            "hidden_broker_ids",
             "user_signup_admin_picker",
         )
     ):
@@ -301,7 +304,8 @@ async def set_broker_search_hidden(payload: dict, admin: CurrentAdmin):
             status_code=400,
             detail=(
                 "send hidden_admin_ids, hidden_signup_admin_ids, "
-                "hidden_user_signup_admin_ids and/or user_signup_admin_picker"
+                "hidden_user_signup_admin_ids, hidden_broker_ids "
+                "and/or user_signup_admin_picker"
             ),
         )
 
@@ -321,6 +325,11 @@ async def set_broker_search_hidden(payload: dict, admin: CurrentAdmin):
             "hidden_user_signup_admin_ids",
             broker_search_service.USER_SIGNUP_HIDDEN_ADMINS_KEY,
             broker_search_service.set_hidden_user_signup_admin_ids,
+        ),
+        (
+            "hidden_broker_ids",
+            broker_search_service.HIDDEN_BROKERS_KEY,
+            broker_search_service.set_hidden_broker_ids,
         ),
     ):
         if field not in payload:
@@ -358,6 +367,16 @@ async def set_broker_search_hidden(payload: dict, admin: CurrentAdmin):
             await broker_search_service.user_signup_admin_picker_enabled()
         )
     return APIResponse(data=out)
+
+
+@router.get("/settings/broker-search/brokers", response_model=APIResponse[list])
+async def list_broker_search_brokers(admin: CurrentAdmin, admin_id: str = Query(...)):
+    """One admin's brokers for the per-broker switches under "Signup broker
+    search", each with its `hidden` flag."""
+    _require_super_admin(admin)
+    from app.services import broker_search_service
+
+    return APIResponse(data=await broker_search_service.list_admin_brokers(admin_id))
 
 
 # ── Holidays ────────────────────────────────────────────────────────

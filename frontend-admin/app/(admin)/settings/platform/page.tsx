@@ -9,6 +9,8 @@ import {
   Building2,
   CalendarClock,
   Check,
+  ChevronDown,
+  ChevronRight,
   Coins,
   Loader2,
   Mail,
@@ -26,7 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAdminAuthStore } from "@/stores/authStore";
-import { SettingsAPI, AdminMeAPI, ManagementAPI } from "@/lib/api";
+import { SettingsAPI, AdminMeAPI, ManagementAPI, type SignupSearchBroker } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -95,7 +97,7 @@ export default function PlatformSettingsPage() {
           <>
             Which admins&apos; brokers appear when a <span className="font-medium text-foreground">user</span>{" "}
             searches at signup. Turn an admin <span className="font-medium text-foreground">OFF</span> to hide
-            all their brokers.
+            all their brokers, or open an admin with the arrow to show or hide single brokers.
           </>
         }
       />
@@ -153,6 +155,14 @@ function BrokerSearchVisibilityCard({
   const hasSwitch = field === "hidden_user_signup_admin_ids";
   const [fieldOn, setFieldOn] = useState(false);
   const [savingSwitch, setSavingSwitch] = useState(false);
+  // Only the broker-search card lists each admin's brokers, with a switch
+  // per broker (client request 22 Dec 2026). The other two cards pick ADMINS.
+  const showBrokers = field === "hidden_admin_ids";
+  const [hiddenBrokers, setHiddenBrokers] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [brokersByAdmin, setBrokersByAdmin] = useState<
+    Record<string, SignupSearchBroker[] | "loading" | "error">
+  >({});
 
   useEffect(() => {
     if (!isSuperAdmin) return;
@@ -164,6 +174,7 @@ function BrokerSearchVisibilityCard({
         ]);
         setAdmins((list as any)?.items ?? (Array.isArray(list) ? list : []));
         setHidden(new Set((h as any)?.[field] ?? []));
+        setHiddenBrokers(new Set(h?.hidden_broker_ids ?? []));
         setFieldOn(!!h?.user_signup_admin_picker);
       } catch {
         /* ignore */
@@ -185,6 +196,41 @@ function BrokerSearchVisibilityCard({
     } catch (e: any) {
       toast.error(e?.message || "Save failed");
       setHidden(prev); // revert
+    }
+  }
+
+  async function loadBrokers(adminId: string) {
+    setBrokersByAdmin((m) => ({ ...m, [adminId]: "loading" }));
+    try {
+      const rows = await SettingsAPI.brokerSearchBrokers(adminId);
+      setBrokersByAdmin((m) => ({ ...m, [adminId]: Array.isArray(rows) ? rows : [] }));
+    } catch {
+      setBrokersByAdmin((m) => ({ ...m, [adminId]: "error" }));
+    }
+  }
+
+  function toggleExpand(adminId: string) {
+    const next = new Set(expanded);
+    if (next.has(adminId)) {
+      next.delete(adminId);
+    } else {
+      next.add(adminId);
+      const cur = brokersByAdmin[adminId];
+      if (cur === undefined || cur === "error") void loadBrokers(adminId);
+    }
+    setExpanded(next);
+  }
+
+  async function toggleBroker(id: string) {
+    const prev = hiddenBrokers;
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    setHiddenBrokers(next);
+    try {
+      await SettingsAPI.setBrokerSearchHidden({ hidden_broker_ids: [...next] });
+    } catch (e: any) {
+      toast.error(e?.message || "Save failed");
+      setHiddenBrokers(prev); // revert
     }
   }
 
@@ -267,13 +313,29 @@ function BrokerSearchVisibilityCard({
           <div className="space-y-1.5">
             {filtered.map((a) => {
               const shown = !hidden.has(a.id);
+              const isOpen = showBrokers && expanded.has(a.id);
+              const brokers = brokersByAdmin[a.id];
               return (
-                <div key={a.id} className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-card p-2.5">
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold">{a.full_name || a.user_code}</span>
-                    <span className="block font-mono text-[11px] text-muted-foreground">
-                      {a.user_code}
-                      {typeof a.broker_count === "number" ? ` · ${a.broker_count} broker${a.broker_count === 1 ? "" : "s"}` : ""}
+                <div key={a.id} className="rounded-lg border border-border/60 bg-card">
+                <div className="flex items-center justify-between gap-2 p-2.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {showBrokers && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(a.id)}
+                        aria-expanded={isOpen}
+                        aria-label={isOpen ? "Hide this admin's brokers list" : "Show this admin's brokers list"}
+                        className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        {isOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                      </button>
+                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold">{a.full_name || a.user_code}</span>
+                      <span className="block font-mono text-[11px] text-muted-foreground">
+                        {a.user_code}
+                        {typeof a.broker_count === "number" ? ` · ${a.broker_count} broker${a.broker_count === 1 ? "" : "s"}` : ""}
+                      </span>
                     </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
@@ -305,6 +367,76 @@ function BrokerSearchVisibilityCard({
                       <span className={cn("inline-block size-5 transform rounded-full bg-white shadow transition-transform", shown ? "translate-x-6" : "translate-x-1")} />
                     </button>
                   </span>
+                </div>
+                {isOpen && (
+                  <div className="space-y-1 border-t border-border/60 py-2 pl-9 pr-2.5">
+                    {brokers === undefined || brokers === "loading" ? (
+                      <div className="py-2 text-xs text-muted-foreground">Loading brokers…</div>
+                    ) : brokers === "error" ? (
+                      <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                        Could not load brokers.
+                        <button type="button" onClick={() => loadBrokers(a.id)} className="font-medium text-primary hover:underline">
+                          Retry
+                        </button>
+                      </div>
+                    ) : brokers.length === 0 ? (
+                      <div className="py-2 text-xs text-muted-foreground">No active brokers under this admin.</div>
+                    ) : (
+                      brokers.map((b) => {
+                        // The admin's switch wins: with the admin OFF, every
+                        // broker under them is hidden whatever their own switch says.
+                        const brokerOn = !hiddenBrokers.has(b.id);
+                        const brokerShown = shown && brokerOn;
+                        return (
+                          <div key={b.id} className="flex items-center justify-between gap-2 rounded-md bg-muted/30 px-2.5 py-2">
+                            <span className="min-w-0">
+                              <span className="block truncate text-[13px] font-medium">
+                                {b.brand_name || b.full_name || b.user_code}
+                                {b.brand_name && b.full_name ? (
+                                  <span className="font-normal text-muted-foreground"> · {b.full_name}</span>
+                                ) : null}
+                              </span>
+                              <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                                {b.user_code}
+                                {b.city ? ` · ${b.city}` : ""}
+                                {b.parent_name ? ` · under ${b.parent_name}` : ""}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-2">
+                              <span
+                                className={cn(
+                                  "text-[10px] font-bold uppercase",
+                                  brokerShown ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
+                                )}
+                              >
+                                {brokerShown ? "Shown" : !shown ? "Admin off" : "Hidden"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleBroker(b.id)}
+                                disabled={!shown}
+                                aria-pressed={brokerOn}
+                                aria-label={brokerOn ? "Hide this broker from user signup search" : "Show this broker in user signup search"}
+                                title={!shown ? "Turn the admin on first" : undefined}
+                                className={cn(
+                                  "relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                                  brokerShown ? "bg-emerald-500" : "bg-muted",
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "inline-block size-4 transform rounded-full bg-white shadow transition-transform",
+                                    brokerShown ? "translate-x-5" : "translate-x-1",
+                                  )}
+                                />
+                              </button>
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
                 </div>
               );
             })}
