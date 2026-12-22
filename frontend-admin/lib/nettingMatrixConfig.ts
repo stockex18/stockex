@@ -42,6 +42,8 @@ export const SETTING_CATEGORIES: CategoryDef[] = [
   { id: "block", label: "Block" },
   { id: "expiryHold", label: "Expiry day" },
   { id: "premium", label: "Premium", superAdminOnly: true },
+  // Not a segment field: games ON/OFF for everyone and per user (GamesAccessPanel).
+  { id: "games", label: "Games", superAdminOnly: true },
 ];
 
 /** The tabs this viewer may open — Premium is the super admin's alone. */

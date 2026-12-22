@@ -63,4 +63,9 @@ async def get_settings(user: CurrentUser):
             else None
         ),
     }
+    # This user switched off by the super admin (Segment Settings → Games):
+    # the app shows the games as closed, with the reason.
+    if getattr(user, "games_enabled", True) is False:
+        cached["games_enabled"] = False
+        cached["maintenance_message"] = "Games are turned off for your account."
     return APIResponse(data=cached)

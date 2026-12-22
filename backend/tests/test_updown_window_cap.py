@@ -268,6 +268,8 @@ def game(monkeypatch, redis):
     monkeypatch.setattr(updown_service, "GameSettings", SimpleNamespace(load_singleton=load))
     monkeypatch.setattr(updown_service, "now_ist", lambda: NOW)
     monkeypatch.setattr(updown_service, "assert_nse_open_today", noop)
+    # The games ON/OFF gate reads the user from the DB (test_games_user_switch covers it).
+    monkeypatch.setattr(updown_service, "assert_can_play", noop)
     monkeypatch.setattr(updown_service, "publish", noop)
     monkeypatch.setattr(updown_service, "UpDownBet", FakeBet)
     monkeypatch.setattr(updown_service.wallet_service, "atomic_games_wallet_debit", debit)

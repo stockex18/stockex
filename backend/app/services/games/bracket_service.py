@@ -26,6 +26,7 @@ from app.models.games.bets import BracketPrediction, BracketTrade, GameBetStatus
 from app.models.games.settings import GameSettings
 from app.services.games import price_resolver, referral, wallet_service
 from app.services.games.common import (
+    assert_can_play,
     assert_nse_open_today,
     effective_config,
     ist_datetime_for_day,
@@ -46,8 +47,7 @@ async def place_bet(
     user_id: PydanticObjectId, *, prediction: str, amount, entry_price
 ) -> BracketTrade:
     settings = await GameSettings.load_singleton()
-    if not settings.games_enabled or settings.maintenance_mode:
-        raise GameDisabledError("Games are currently unavailable")
+    await assert_can_play(settings, user_id)
     now = now_ist()
     # Today's times (re-based onto a special NSE session, e.g. Muhurat). The
     # result time is stamped on the trade (`expires_at`), so settlement needs

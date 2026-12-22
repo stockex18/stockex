@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime, time
 
+from app.core.exceptions import GameDisabledError
+from app.models.user import User
 from app.utils.time_utils import IST, now_ist
 
 # ── NSE session for the NIFTY games ────────────────────────────────────
@@ -184,3 +186,14 @@ def window_open_close_ist(
     open_dt = base + timedelta(seconds=round_duration_sec * (window_number - 1))
     close_dt = open_dt + timedelta(seconds=round_duration_sec)
     return open_dt, close_dt
+
+
+async def assert_can_play(settings, user_id) -> None:
+    """The one gate every game bet passes: games switched on for everyone
+    (and not in maintenance), and for THIS user (operator, 22 Dec: Segment
+    Settings → Games, a global and a per-user ON/OFF)."""
+    if not settings.games_enabled or settings.maintenance_mode:
+        raise GameDisabledError("Games are currently unavailable")
+    u = await User.get_motor_collection().find_one({"_id": user_id}, {"games_enabled": 1})
+    if u is not None and u.get("games_enabled", True) is False:
+        raise GameDisabledError("Games are turned off for your account")

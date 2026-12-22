@@ -8,6 +8,7 @@ import { SegmentMatrix } from "@/components/admin/netting/SegmentMatrix";
 import { ScriptOverrides } from "@/components/admin/netting/ScriptOverrides";
 import { UserOverrides } from "@/components/admin/netting/UserOverrides";
 import { LotSizePanel } from "@/components/admin/netting/LotSizePanel";
+import { GamesAccessPanel } from "@/components/admin/netting/GamesAccessPanel";
 import { isSuperAdmin } from "@/lib/permissions";
 import { useAdminAuthStore } from "@/stores/authStore";
 import { cn } from "@/lib/utils";
@@ -61,14 +62,16 @@ export default function SegmentSettingsPage() {
         </div>
       )}
 
-      {tab === "segments" && (
+      {/* Games: not a segment field — one ON/OFF for everyone and one per user. */}
+      {tab !== "users" && category === "games" && superAdmin && <GamesAccessPanel />}
+      {tab === "segments" && category !== "games" && (
         <div data-tour="seg-matrix">
           <SegmentMatrix categoryId={category} />
         </div>
       )}
       {/* Shares per lot — one value per underlying, super admin only. */}
       {tab === "segments" && category === "lot" && superAdmin && <LotSizePanel />}
-      {tab === "scripts" && <ScriptOverrides categoryId={category} />}
+      {tab === "scripts" && category !== "games" && <ScriptOverrides categoryId={category} />}
       {tab === "users" && <UserOverrides />}
     </div>
   );

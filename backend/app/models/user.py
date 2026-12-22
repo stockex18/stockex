@@ -516,6 +516,10 @@ class User(TimestampMixin):
     custom_domain_verified_at: datetime | None = None
 
     # ── Games subsystem ────────────────────────────────────────────────
+    # Per-user games switch, set by the super admin (Segment Settings → Games).
+    # False = this user cannot place a game bet; the global switch is
+    # GameSettings.games_enabled. Default ON so no existing user is cut off.
+    games_enabled: bool = True
     # Referral tracking (first-win-per-game gate for referral rewards).
     game_referral: GameReferralStats | None = None
     # Referrer link (mirrors Stockex User.referredBy). Set at signup when a

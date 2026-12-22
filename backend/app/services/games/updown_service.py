@@ -31,12 +31,13 @@ from app.models.games.bets import (
 from app.models.games.settings import GameSettings
 from app.services.games import price_resolver, referral, updown_limits, wallet_service
 from app.services.games.common import (
+    assert_can_play,
     assert_nse_open_today,
     effective_config,
     ist_datetime_for_day,
     parse_hms,
-    window_open_close_ist,
     window_number_for,
+    window_open_close_ist,
 )
 from app.services.games.payout_math import (
     compute_updown_win_payout,
@@ -124,8 +125,7 @@ async def place_bet(
     window_number: int,
 ) -> UpDownBet:
     settings = await GameSettings.load_singleton()
-    if not settings.games_enabled or settings.maintenance_mode:
-        raise GameDisabledError("Games are currently unavailable")
+    await assert_can_play(settings, user_id)
     # Today's times (re-based onto a special NSE session, e.g. Muhurat).
     cfg = await effective_config(settings, game_key, now_ist().date())
     if cfg is None or not cfg.enabled:
