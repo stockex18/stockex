@@ -37,10 +37,17 @@ HIDDEN_SIGNUP_ADMINS_KEY = "broker_search.hidden_signup_admin_ids"
 USER_SIGNUP_ADMIN_PICKER_KEY = "user_signup.admin_picker_enabled"
 USER_SIGNUP_HIDDEN_ADMINS_KEY = "user_signup.hidden_admin_ids"
 
+#: Single BROKERS kept out of the signup broker-search (client request 22 Dec
+#: 2026: "brokers under admins should also be visible" in Platform settings,
+#: each with its own switch). Works alongside HIDDEN_ADMINS_KEY: a broker is
+#: listed only when neither their admin nor they themselves are hidden.
+HIDDEN_BROKERS_KEY = "broker_search.hidden_broker_ids"
+
 _DESCRIPTIONS = {
     HIDDEN_ADMINS_KEY: "Admin ids whose brokers are HIDDEN from the signup broker-search.",
     HIDDEN_SIGNUP_ADMINS_KEY: "Admin ids HIDDEN from the broker signup's Choose-your-admin picker.",
     USER_SIGNUP_HIDDEN_ADMINS_KEY: "Admin ids HIDDEN from the user signup's Choose-your-admin field.",
+    HIDDEN_BROKERS_KEY: "Broker ids HIDDEN from the signup broker-search.",
 }
 
 
@@ -67,6 +74,16 @@ async def get_hidden_user_signup_admin_ids() -> list[str]:
 
 async def set_hidden_user_signup_admin_ids(ids: list[str]) -> list[str]:
     return await set_hidden_admin_ids(ids, key=USER_SIGNUP_HIDDEN_ADMINS_KEY)
+
+
+async def get_hidden_broker_ids() -> list[str]:
+    """Single brokers kept out of the signup broker-search."""
+    return await get_hidden_admin_ids(HIDDEN_BROKERS_KEY)
+
+
+async def set_hidden_broker_ids(ids: list[str]) -> list[str]:
+    # Same storage shape as the admin lists: a validated, deduped id list.
+    return await set_hidden_admin_ids(ids, key=HIDDEN_BROKERS_KEY)
 
 
 async def user_signup_admin_picker_enabled() -> bool:
@@ -442,6 +459,46 @@ async def _nearby(
     ]
 
 
+def _listed_broker_filter() -> dict[str, Any]:
+    """Who the signup broker-search can list at all, before any hidden list.
+    Shared with `list_admin_brokers`, so the super admin's switches cover
+    exactly the brokers a client could otherwise find."""
+    return {
+        "role": UserRole.BROKER.value,
+        "status": UserStatus.ACTIVE.value,
+        # A "Try a Broker Demo" account is a sandbox, not a broker a real
+        # client can sign up under. `base` also feeds the nearby pool.
+        "is_demo": {"$ne": True},
+    }
+
+
+async def list_admin_brokers(admin_id: str) -> list[dict[str, Any]]:
+    """One admin's brokers (and sub-brokers) for the super admin's per-broker
+    switches in Platform settings, each with its own `hidden` flag. A junk id
+    lists nobody."""
+    try:
+        oid = PydanticObjectId(str(admin_id))
+    except Exception:  # noqa: BLE001
+        return []
+    rows = await User.find({**_listed_broker_filter(), "assigned_admin_id": oid}).to_list()
+    rows.sort(key=lambda r: (r.full_name or r.user_code or "").lower())
+    hidden = await _hidden_set(HIDDEN_BROKERS_KEY)
+    names = {r.id: r.full_name or r.user_code for r in rows}
+    return [
+        {
+            "id": str(r.id),
+            "full_name": r.full_name,
+            "user_code": r.user_code,
+            "brand_name": getattr(r, "broker_brand_name", None),
+            "city": r.city,
+            # A sub-broker's direct parent, so the list reads as a tree.
+            "parent_name": names.get(r.assigned_broker_id) if r.assigned_broker_id else None,
+            "hidden": r.id in hidden,
+        }
+        for r in rows
+    ]
+
+
 async def search_brokers(
     q: str | None = None,
     limit: int = 30,
@@ -472,13 +529,12 @@ async def search_brokers(
     rather than everyone.
     """
     hidden = await _hidden_set()
-    base: dict[str, Any] = {
-        "role": UserRole.BROKER.value,
-        "status": UserStatus.ACTIVE.value,
-        # A "Try a Broker Demo" account is a sandbox, not a broker a real
-        # client can sign up under. `base` also feeds the nearby pool.
-        "is_demo": {"$ne": True},
-    }
+    base = _listed_broker_filter()
+    # Single brokers the super admin switched off. In `base`, so they stay
+    # out of the nearby pool as well as the real matches.
+    hidden_brokers = await _hidden_set(HIDDEN_BROKERS_KEY)
+    if hidden_brokers:
+        base["_id"] = {"$nin": list(hidden_brokers)}
     # The picker's "Female" tab: only brokers who said so, matched on every
     # field like "All". In `base`, so the nearby pool is female-only too.
     # `gender` picks the LIST: FEMALE = female brokers, MALE = everyone else
@@ -569,6 +625,10 @@ async def resolve_active_visible_broker(broker_id: str) -> User | None:
         return None
     hidden = await _hidden_set()
     if b.assigned_admin_id and b.assigned_admin_id in hidden:
+        return None
+    # A broker switched off on their own is refused too, or the id could
+    # still be posted by hand.
+    if b.id in await _hidden_set(HIDDEN_BROKERS_KEY):
         return None
     return b
 

@@ -1627,6 +1627,7 @@ export const SettingsAPI = {
   //   hidden_signup_admin_ids      → which ADMINS a new broker may sign up under
   //   hidden_user_signup_admin_ids → which ADMINS a user may pick at signup
   //   user_signup_admin_picker     → is that "Choose your admin" field shown
+  //   hidden_broker_ids            → single BROKERS kept out of the user signup search
   // The PUT writes only what it is given, so one cannot blank another.
   brokerSearchHidden: () =>
     unwrap<SignupVisibility>(api.get("/admin/settings/broker-search")),
@@ -1634,8 +1635,14 @@ export const SettingsAPI = {
     hidden_admin_ids?: string[];
     hidden_signup_admin_ids?: string[];
     hidden_user_signup_admin_ids?: string[];
+    hidden_broker_ids?: string[];
     user_signup_admin_picker?: boolean;
   }) => unwrap<SignupVisibility>(api.put("/admin/settings/broker-search", body)),
+  /** One admin's brokers for the per-broker switches under "Signup broker search". */
+  brokerSearchBrokers: (adminId: string) =>
+    unwrap<SignupSearchBroker[]>(
+      api.get("/admin/settings/broker-search/brokers", { params: { admin_id: adminId } }),
+    ),
   holidays: (year?: number) => unwrap<any[]>(api.get("/admin/holidays", { params: { year } })),
   createHoliday: (body: any) => unwrap<any>(api.post("/admin/holidays", body)),
   deleteHoliday: (id: string) => unwrap<any>(api.delete(`/admin/holidays/${id}`)),
@@ -1916,5 +1923,18 @@ export interface SignupVisibility {
   hidden_admin_ids: string[];
   hidden_signup_admin_ids: string[];
   hidden_user_signup_admin_ids: string[];
+  hidden_broker_ids: string[];
   user_signup_admin_picker: boolean;
+}
+
+/** A broker row under an admin in "Signup broker search". */
+export interface SignupSearchBroker {
+  id: string;
+  full_name: string | null;
+  user_code: string;
+  brand_name: string | null;
+  city: string | null;
+  /** Direct parent's name when this is a sub-broker. */
+  parent_name: string | null;
+  hidden: boolean;
 }
