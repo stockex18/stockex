@@ -315,11 +315,10 @@ export const AdminGamesAPI = {
     unwrap<any>(api.delete(`/admin/games/manual-result/${gameId}`, { params: day ? { day } : {} })),
   toggleAll: (enabled: boolean) =>
     unwrap<any>(api.patch("/admin/games/settings/toggle-all", { enabled })),
-  // Segment Settings → Games: the global switch + each client's own.
-  userAccess: (q?: string) =>
-    unwrap<any>(api.get("/admin/games/user-access", { params: q ? { q } : {} })),
-  setUserAccess: (userId: string, enabled: boolean) =>
-    unwrap<any>(api.patch(`/admin/games/user-access/${userId}`, { enabled })),
+  // Segment Settings → Users → Games: one client's games, all or one by one.
+  userGames: (userId: string) => unwrap<any>(api.get(`/admin/games/user-access/${userId}`)),
+  setUserGames: (userId: string, body: { enabled: boolean; game?: string }) =>
+    unwrap<any>(api.patch(`/admin/games/user-access/${userId}`, body)),
   setMaintenance: (body: { maintenance_mode: boolean; maintenance_message?: string }) =>
     unwrap<any>(api.patch("/admin/games/settings/maintenance", body)),
   withdrawals: (status = "PENDING") =>

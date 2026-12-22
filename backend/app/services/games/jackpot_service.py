@@ -48,7 +48,7 @@ async def place_bid(
     user_id: PydanticObjectId, *, game_key: str, predicted_price
 ) -> JackpotBid:
     settings = await GameSettings.load_singleton()
-    await assert_can_play(settings, user_id)
+    await assert_can_play(settings, user_id, game_key)
     now = now_ist()
     # Today's times (re-based onto a special NSE session, e.g. Muhurat).
     cfg = await effective_config(settings, game_key, now.date())

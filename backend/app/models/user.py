@@ -520,6 +520,9 @@ class User(TimestampMixin):
     # False = this user cannot place a game bet; the global switch is
     # GameSettings.games_enabled. Default ON so no existing user is cut off.
     games_enabled: bool = True
+    # Game keys (GAME_KEYS) turned off for this user alone, one by one
+    # (Segment Settings → Users → Games). Empty = every game the platform has on.
+    games_disabled: list[str] = Field(default_factory=list)
     # Referral tracking (first-win-per-game gate for referral rewards).
     game_referral: GameReferralStats | None = None
     # Referrer link (mirrors Stockex User.referredBy). Set at signup when a

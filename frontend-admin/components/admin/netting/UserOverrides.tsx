@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { CATEGORY_FIELDS, isFieldNA, type SegmentRow } from "@/lib/nettingMatrixConfig";
 import { Cell } from "./Cell";
 import { CategoryChips } from "./CategoryChips";
+import { UserGamesPanel } from "@/components/admin/netting/GamesAccessPanel";
 
 export function UserOverrides() {
   const qc = useQueryClient();
@@ -437,16 +438,23 @@ export function UserOverrides() {
               {/* Category chips + Save */}
               <div className="flex flex-wrap items-center gap-2">
                 <CategoryChips value={category} onChange={setCategory} />
-                <Button
-                  className="ml-auto"
-                  onClick={saveAll}
-                  disabled={dirtyCount === 0}
-                  loading={saving}
-                >
-                  <Save className="size-4" /> Save {dirtyCount > 0 ? `(${dirtyCount})` : ""}
-                </Button>
+                {category !== "games" && (
+                  <Button
+                    className="ml-auto"
+                    onClick={saveAll}
+                    disabled={dirtyCount === 0}
+                    loading={saving}
+                  >
+                    <Save className="size-4" /> Save {dirtyCount > 0 ? `(${dirtyCount})` : ""}
+                  </Button>
+                )}
               </div>
 
+              {/* Games: switches save on click, no segment table. */}
+              {category === "games" ? (
+                <UserGamesPanel user={user} />
+              ) : (
+              <>
               <div className="flex items-center gap-2 px-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <span>Segment-wide overrides</span>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal text-foreground/70">
@@ -519,6 +527,8 @@ export function UserOverrides() {
                 overrides={overrides ?? []}
                 inherited={inherited}
               />
+              </>
+              )}
             </>
           )}
         </div>

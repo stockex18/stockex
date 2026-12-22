@@ -67,7 +67,7 @@ async def place_bet(
     user_id: PydanticObjectId, *, game_key: str, selected_number: int, quantity: int
 ) -> NumberBet:
     settings = await GameSettings.load_singleton()
-    await assert_can_play(settings, user_id)
+    await assert_can_play(settings, user_id, game_key)
     # Today's times (re-based onto a special NSE session, e.g. Muhurat).
     cfg = await effective_config(settings, game_key, now_ist().date())
     if cfg is None or not cfg.enabled:

@@ -47,7 +47,7 @@ async def place_bet(
     user_id: PydanticObjectId, *, prediction: str, amount, entry_price
 ) -> BracketTrade:
     settings = await GameSettings.load_singleton()
-    await assert_can_play(settings, user_id)
+    await assert_can_play(settings, user_id, GAME_KEY)
     now = now_ist()
     # Today's times (re-based onto a special NSE session, e.g. Muhurat). The
     # result time is stamped on the trade (`expires_at`), so settlement needs

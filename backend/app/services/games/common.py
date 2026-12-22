@@ -188,12 +188,18 @@ def window_open_close_ist(
     return open_dt, close_dt
 
 
-async def assert_can_play(settings, user_id) -> None:
+async def assert_can_play(settings, user_id, game_key: str | None = None) -> None:
     """The one gate every game bet passes: games switched on for everyone
-    (and not in maintenance), and for THIS user (operator, 22 Dec: Segment
-    Settings → Games, a global and a per-user ON/OFF)."""
+    (and not in maintenance), for THIS user, and THIS game for this user
+    (operator, 22 Dec: Segment Settings → Games / Users → Games). The game's
+    own platform switch (GameConfig.enabled) is checked by each game."""
     if not settings.games_enabled or settings.maintenance_mode:
         raise GameDisabledError("Games are currently unavailable")
-    u = await User.get_motor_collection().find_one({"_id": user_id}, {"games_enabled": 1})
-    if u is not None and u.get("games_enabled", True) is False:
+    u = await User.get_motor_collection().find_one(
+        {"_id": user_id}, {"games_enabled": 1, "games_disabled": 1})
+    if u is None:
+        return
+    if u.get("games_enabled", True) is False:
         raise GameDisabledError("Games are turned off for your account")
+    if game_key and game_key in (u.get("games_disabled") or []):
+        raise GameDisabledError("This game is turned off for your account")

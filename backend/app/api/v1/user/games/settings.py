@@ -68,4 +68,11 @@ async def get_settings(user: CurrentUser):
     if getattr(user, "games_enabled", True) is False:
         cached["games_enabled"] = False
         cached["maintenance_message"] = "Games are turned off for your account."
+    # Single games turned off for this user (Users → Games): the app reads each
+    # game's `enabled`, so those cards show as off.
+    off = set(getattr(user, "games_disabled", None) or [])
+    if off:
+        cached["games"] = {
+            k: ({**v, "enabled": False} if k in off else v) for k, v in cached["games"].items()
+        }
     return APIResponse(data=cached)

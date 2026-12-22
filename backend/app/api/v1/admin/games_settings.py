@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from beanie import PydanticObjectId
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 
 from app.core.dependencies import SuperAdmin
 from app.models.games.settings import GAME_KEYS, GameConfig, GameSettings
@@ -97,50 +96,52 @@ async def toggle_all(payload: dict, _: SuperAdmin):
     return APIResponse(data={"games_enabled": enabled})
 
 
-@router.get("/user-access", response_model=APIResponse[dict])
-async def list_user_access(_: SuperAdmin, q: str | None = Query(None)):
-    """Segment Settings → Games: the global switch and every client's own
-    switch (operator, 22 Dec). Newest first, up to 500; `q` filters on code
-    or name."""
+def _user_oid(user_id: str) -> PydanticObjectId:
+    try:
+        return PydanticObjectId(user_id)
+    except Exception as e:  # noqa: BLE001 — malformed id
+        raise HTTPException(status_code=404, detail="User not found") from e
+
+
+@router.get("/user-access/{user_id}", response_model=APIResponse[dict])
+async def get_user_access(user_id: str, _: SuperAdmin):
+    """Segment Settings → Users → Games: one client's games switch and each
+    game's, beside the platform's own (operator, 22 Dec)."""
     s = await GameSettings.load_singleton()
-    coll = User.get_motor_collection()
-    admins = {a["_id"]: a.get("full_name") or a.get("user_code") async for a in coll.find(
-        {"role": {"$in": [UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value]}}, {"full_name": 1, "user_code": 1})}
-    flt: dict[str, Any] = {"role": UserRole.CLIENT.value}
-    needle = (q or "").strip()
-    if needle:
-        rx = {"$regex": re.escape(needle), "$options": "i"}
-        flt["$or"] = [{"user_code": rx}, {"full_name": rx}]
-    users = [
-        {
-            "id": str(u["_id"]),
-            "user_code": u.get("user_code"),
-            "full_name": u.get("full_name"),
-            "admin": admins.get(u.get("assigned_admin_id"), "Super Admin"),
-            "is_demo": bool(u.get("is_demo")),
-            "status": u.get("status"),
-            "games_enabled": u.get("games_enabled", True) is not False,
-        }
-        async for u in coll.find(flt, {
-            "user_code": 1, "full_name": 1, "assigned_admin_id": 1, "is_demo": 1, "status": 1, "games_enabled": 1,
-        }).sort("created_at", -1).limit(500)
-    ]
-    return APIResponse(data={"games_enabled": s.games_enabled, "users": users})
+    u = await User.get_motor_collection().find_one(
+        {"_id": _user_oid(user_id), "role": UserRole.CLIENT.value}, {"games_enabled": 1, "games_disabled": 1})
+    if u is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    off = set(u.get("games_disabled") or [])
+    return APIResponse(data={
+        "platform_enabled": s.games_enabled,
+        "user_enabled": u.get("games_enabled", True) is not False,
+        "games": [
+            {"key": k, "platform_enabled": (s.games.get(k) or GameConfig()).enabled,
+             "user_enabled": k not in off}
+            for k in GAME_KEYS
+        ],
+    })
 
 
 @router.patch("/user-access/{user_id}", response_model=APIResponse[dict])
 async def set_user_access(user_id: str, payload: dict, _: SuperAdmin):
-    """Turn games on or off for one client."""
-    try:
-        oid = PydanticObjectId(user_id)
-    except Exception as e:  # noqa: BLE001 — malformed id
-        raise HTTPException(status_code=404, detail="User not found") from e
+    """Turn games on or off for one client: all of them (`{"enabled"}`) or
+    one game (`{"game": key, "enabled"}`)."""
     enabled = bool(payload.get("enabled", True))
+    game = payload.get("game")
+    if game is not None:
+        key = ids.settings_key(str(game))
+        if key not in GAME_KEYS:
+            raise HTTPException(status_code=404, detail="Unknown game")
+        update = {"$pull": {"games_disabled": key}} if enabled else {"$addToSet": {"games_disabled": key}}
+    else:
+        update = {"$set": {"games_enabled": enabled}}
     r = await User.get_motor_collection().update_one(
-        {"_id": oid, "role": UserRole.CLIENT.value}, {"$set": {"games_enabled": enabled}})
+        {"_id": _user_oid(user_id), "role": UserRole.CLIENT.value}, update)
     if r.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
-    return APIResponse(data={"id": user_id, "games_enabled": enabled})
+    return APIResponse(data={"id": user_id, "game": game, "enabled": enabled})
 
 
 @router.patch("/settings/maintenance", response_model=APIResponse[dict])
