@@ -163,7 +163,7 @@ def directory(monkeypatch):
         ]
         return _Q(hit)
 
-    async def no_hidden():
+    async def no_hidden(_key=None):  # any hidden list: none hidden
         return set()
 
     monkeypatch.setattr(bs, "User", SimpleNamespace(find=find))

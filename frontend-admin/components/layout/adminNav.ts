@@ -63,7 +63,9 @@ export type AdminNavItem = {
   superOrBrokerOnly?: boolean;
   /** SUPER_ADMIN + ADMIN (not brokers): the admin sees only their own branch. */
   superOrAdminOnly?: boolean;
-  adminTierOnly?: boolean;
+  /** ADMIN + BROKER (and sub-brokers): accounts that can own a brand and a
+   *  custom domain. Not the super admin, who runs the platform brand. */
+  brandOwnerOnly?: boolean;
   hideForSuperAdmin?: boolean;
   /** Live red count next to the label (rendered by the sidebar + drawer). */
   badge?: "fyersMismatch";
@@ -196,7 +198,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     title: "System",
     items: [
       { href: "/settings/platform", label: "Platform settings", icon: Cog },
-      { href: "/settings/branding", label: "Branding", icon: Cog, adminTierOnly: true },
+      { href: "/settings/branding", label: "Branding", icon: Cog, brandOwnerOnly: true },
       { href: "/holidays", label: "Holiday calendar", icon: Calendar, superOnly: true },
       { href: "/backup", label: "Backup & EOD", icon: DatabaseBackup, superOnly: true },
       { href: "/support", label: "Support", icon: MessageCircle },
@@ -214,7 +216,7 @@ export function filterAdminNav(
     ...g,
     items: g.items.filter((it) => {
       if (it.hideForSuperAdmin && isSuperAdmin(admin)) return false;
-      if (it.adminTierOnly) return admin?.role === "ADMIN";
+      if (it.brandOwnerOnly) return admin?.role === "ADMIN" || admin?.role === "BROKER";
       if (it.superOnly) return isSuperAdmin(admin);
       if (it.superOrBrokerOnly) return isSuperAdmin(admin) || admin?.role === "BROKER";
       if (it.superOrAdminOnly) return isSuperAdmin(admin) || admin?.role === "ADMIN";

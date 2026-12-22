@@ -130,7 +130,15 @@ function RegisterPageInner() {
   // Referral signups inherit the referrer's broker, so the picker is hidden —
   // unless the backend rejects the code and asks for an explicit pick.
   const [forcePicker, setForcePicker] = useState(false);
-  const showBrokerPicker = !refCode || forcePicker;
+  // Signing up on an admin's or broker's OWN domain or referral link (client
+  // decision, 22 Dec 2026: "the domain decides"). A broker's: no picker, the
+  // user joins that broker. An admin's: pick one of THIS admin's brokers.
+  // The server applies the same rule, so this only shapes the form.
+  const signupOwnerRole = branding?.signup_owner_role ?? null;
+  const ownerIsBroker = signupOwnerRole === "BROKER";
+  const ownerIsAdmin = signupOwnerRole === "ADMIN";
+  const ownerName = branding?.brand_name || branding?.signup_owner_code || "";
+  const showBrokerPicker = !ownerIsBroker && (!refCode || forcePicker || ownerIsAdmin);
 
   // Does signup want a texted code? Asked of the server, not assumed: with the
   // check off nothing below renders and this page behaves exactly as before.
@@ -153,7 +161,10 @@ function RegisterPageInner() {
   const needOtp = mounted && !!signupCfg?.sms_otp;
   // "Choose your admin": shown only when the super admin has switched it on,
   // and only where the broker picker is (a referral places the user itself).
-  const adminPicker = mounted && !!signupCfg?.admin_picker && showBrokerPicker;
+  // Never on an admin's or broker's own domain or link: the owner already
+  // decides the admin.
+  const adminPicker =
+    mounted && !!signupCfg?.admin_picker && showBrokerPicker && !signupOwnerRole;
   const [selectedAdmin, setSelectedAdmin] = useState<SignupAdminOption | null>(null);
   const [otpSentTo, setOtpSentTo] = useState<string | null>(null);
   const [otpSending, setOtpSending] = useState(false);
@@ -223,7 +234,10 @@ function RegisterPageInner() {
       form.setError("admin_id", { message: "Choose an admin or a broker below" });
       return;
     }
-    if (!adminPicker && !refCode && !values.broker_id) {
+    // On a broker's own domain/link no broker is picked; on an admin's one
+    // is, even though the link carries a code.
+    const needBroker = ownerIsAdmin || (!refCode && !ownerIsBroker);
+    if (!adminPicker && needBroker && !values.broker_id) {
       form.setError("broker_id", { message: "Please choose your broker" });
       return;
     }
@@ -244,11 +258,12 @@ function RegisterPageInner() {
         mobile: values.mobile,
         password: values.password,
         // Only one of the two is sent while the admin field is on.
-        broker_id: adminPicker && values.admin_id ? undefined : values.broker_id,
+        broker_id:
+          ownerIsBroker || (adminPicker && values.admin_id) ? undefined : values.broker_id,
         admin_id: adminPicker && values.admin_id ? values.admin_id : undefined,
         gender: values.gender,
         otp: needOtp ? values.otp : undefined,
-        referral_code: refCode || branding?.user_code || undefined,
+        referral_code: refCode || branding?.signup_owner_code || branding?.user_code || undefined,
       };
       // Signing up opens a DEMO account and logs straight in — nobody becomes
       // a real client of the book by filling a form. They try the platform on
@@ -612,10 +627,18 @@ function RegisterPageInner() {
         {!showBrokerPicker ? (
           <div className="flex items-start gap-2 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2.5">
             <Building2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <span className="text-[11px] leading-snug text-muted-foreground">
-              Joining via referral <span className="font-mono font-bold text-foreground">{refCode}</span> — you&apos;ll be
-              placed under the same broker as the person who referred you.
-            </span>
+            {ownerIsBroker ? (
+              <span className="text-[11px] leading-snug text-muted-foreground">
+                You&apos;re joining{" "}
+                <span className="font-bold text-foreground">{ownerName || "this broker"}</span> — you&apos;ll be
+                placed under this broker.
+              </span>
+            ) : (
+              <span className="text-[11px] leading-snug text-muted-foreground">
+                Joining via referral <span className="font-mono font-bold text-foreground">{refCode}</span> — you&apos;ll be
+                placed under the same broker as the person who referred you.
+              </span>
+            )}
           </div>
         ) : (
         <>
@@ -715,6 +738,8 @@ function RegisterPageInner() {
               key={gender}
               gender={gender}
               value={brokerId || null}
+              // On an admin's own domain or link: only that admin's brokers.
+              adminId={ownerIsAdmin ? branding?.signup_owner_id ?? null : null}
               onSelect={(b) => {
                 form.setValue("broker_id", b.id, { shouldValidate: true });
                 form.clearErrors("admin_id");

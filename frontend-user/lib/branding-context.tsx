@@ -43,7 +43,15 @@ import { API_URL, APP_NAME, STORAGE_KEYS } from "./constants";
 import { buildWlSessionHash, consumeWlSessionHandoff } from "./wl-handoff";
 
 export type Branding = {
+  /** The brand owner's id — an admin or a broker (key kept for old clients). */
   admin_id: string;
+  owner_role?: "ADMIN" | "BROKER" | string;
+  /** On an admin's / broker's own domain or referral link only: WHO a
+   *  signup belongs to (can differ from the brand shown — a broker with no
+   *  logo of their own shows their admin's). */
+  signup_owner_id?: string;
+  signup_owner_role?: "ADMIN" | "BROKER" | string;
+  signup_owner_code?: string;
   user_code: string;
   brand_name: string | null;
   logo_url: string | null;

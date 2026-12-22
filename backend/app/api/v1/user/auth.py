@@ -79,6 +79,69 @@ def _signup_host(request: Request) -> str:
     return (request.headers.get("host") or "").split(":", 1)[0].lower()
 
 
+async def _signup_brand_owner(payload: RegisterRequest, request: Request | None):
+    """(owner, origin) when this signup happens on an admin's or broker's
+    OWN domain, or on their own referral code; else (None, None).
+
+    The domain is read from the browser's Origin/Referer (`_signup_host`)
+    and only while the white-label feature is on. A referral code works
+    regardless, like an ordinary user's referral code.
+    """
+    if request is not None and settings.BRANDING_ENABLED:
+        owner = await branding_service.find_owner_by_domain(_signup_host(request))
+        if owner is not None:
+            return owner, branding_service.ORIGIN_CUSTOM_DOMAIN
+    if payload.referral_code:
+        owner = await branding_service.find_owner_by_user_code(payload.referral_code)
+        if owner is not None:
+            return owner, branding_service.ORIGIN_BRANDED_REFERRAL
+    return None, None
+
+
+async def _placement_by_brand_owner(payload: RegisterRequest, request: Request | None):
+    """Signup on an admin's or broker's own domain or link (client
+    decision, 22 Dec 2026: "the domain decides"):
+
+    * a BROKER's → the user goes straight under that broker, no picker;
+    * an ADMIN's → the user still picks a broker, but only one of THIS
+      admin's (or, while "Choose your admin" is on, this admin directly).
+
+    None when the signup is not on anyone's domain or link.
+    """
+    from app.models.user import UserRole
+    from app.services import broker_search_service
+
+    owner, origin = await _signup_brand_owner(payload, request)
+    if owner is None:
+        return None
+    if owner.role == UserRole.BROKER:
+        return (
+            owner.assigned_admin_id,
+            owner.id,
+            list(owner.broker_ancestry or []) + [owner.id],
+            origin,
+            None,
+        )
+    brand = owner.brand_name or owner.full_name or owner.user_code
+    if (
+        payload.admin_id
+        and not payload.broker_id
+        and str(payload.admin_id) == str(owner.id)
+        and await broker_search_service.user_signup_admin_picker_enabled()
+    ):
+        return (owner.id, None, [], origin, None)
+    broker = await broker_search_service.resolve_active_visible_broker(payload.broker_id or "")
+    if broker is None or broker.assigned_admin_id != owner.id:
+        raise ValidationFailedError(f"Please choose one of {brand}'s brokers to sign up.")
+    return (
+        owner.id,
+        broker.id,
+        list(broker.broker_ancestry or []) + [broker.id],
+        origin,
+        None,
+    )
+
+
 async def _resolve_signup_placement(payload: RegisterRequest, request: Request | None = None):
     """Resolve (assigned_admin_id, assigned_broker_id, broker_ancestry,
     signup_origin, referrer) for a self-signup.
@@ -110,6 +173,9 @@ async def _resolve_signup_placement(payload: RegisterRequest, request: Request |
             "REFERRAL",
             referrer,
         )
+    owned = await _placement_by_brand_owner(payload, request)
+    if owned is not None:
+        return owned
     if await broker_search_service.user_signup_admin_picker_enabled():
         has_admin, has_broker = bool(payload.admin_id), bool(payload.broker_id)
         if has_admin and has_broker:

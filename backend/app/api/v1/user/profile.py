@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from app.core.config import settings
 from app.core.dependencies import CurrentUser
 from app.models.audit_log import AuditAction
-from app.models.user import User, UserRole, UserStatus
+from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.user import UpdateProfileRequest, UserMeOut
 from app.services import branding_service
@@ -132,35 +132,29 @@ async def convert_to_real(user: CurrentUser):
 
 @router.get("/me/branding", response_model=APIResponse[dict])
 async def get_my_branding(user: CurrentUser):
-    """Return the branding payload for the logged-in user's
-    ``assigned_admin_id`` (or ``None`` if the user is in the
-    super-admin/platform pool).
+    """Return the branding payload of the nearest admin or broker above
+    the logged-in user who has set a brand (or ``None`` if nobody above
+    them has — the platform brand then applies).
 
     The frontend's ``BrandingProvider`` calls this once after login
     to apply the right logo / brand-name / favicon on the dashboard,
-    and to decide whether to redirect to the admin's custom domain
+    and to decide whether to redirect to that brand's custom domain
     (gated on ``user.signup_origin``).
     """
     if not settings.BRANDING_ENABLED:
         return APIResponse(
             data={"branding": None, "signup_origin": user.signup_origin}
         )
-    if user.assigned_admin_id is None:
-        return APIResponse(
-            data={"branding": None, "signup_origin": user.signup_origin}
-        )
-    admin = await User.get(user.assigned_admin_id)
-    if (
-        admin is None
-        or admin.role != UserRole.ADMIN
-        or admin.status != UserStatus.ACTIVE
-    ):
+    # The NEAREST brand above the user (22 Dec 2026, brokers may brand
+    # too): their broker's, else a parent broker's, … else their admin's.
+    owner = await branding_service.resolve_brand_owner(user)
+    if owner is None:
         return APIResponse(
             data={"branding": None, "signup_origin": user.signup_origin}
         )
     return APIResponse(
         data={
-            "branding": branding_service.to_branding_payload(admin),
+            "branding": branding_service.to_branding_payload(owner),
             "signup_origin": user.signup_origin,
         }
     )
