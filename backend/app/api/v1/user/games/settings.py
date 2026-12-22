@@ -68,6 +68,7 @@ async def get_settings(user: CurrentUser):
     # above them (Segment Settings → Games): the app shows games closed, or
     # those games' cards as off (it reads each game's `enabled`).
     all_off, off = await games_off_for(user.id)
+    cached["account_games_off"] = all_off  # the app hides its Games menu
     if all_off:
         cached["games_enabled"] = False
         cached["maintenance_message"] = "Games are turned off for your account."

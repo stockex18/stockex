@@ -5,6 +5,18 @@ import { GamesAPI } from "@/lib/api";
 import type { GameUiId } from "@/lib/games/ids";
 import { GAME_META, SETTINGS_KEY } from "@/lib/games/ids";
 
+/** True when every game is switched off for this account (by the super admin,
+ *  their admin, a broker above them or for them alone): the menus hide Games.
+ *  Same cache as useGamesSettings, without its 3s poll. */
+export function useGamesHidden() {
+  const { data } = useQuery({
+    queryKey: ["games", "settings"],
+    queryFn: () => GamesAPI.settings(),
+    staleTime: 60_000,
+  });
+  return data?.account_games_off === true;
+}
+
 /** Shared 3s-polled games settings (one query for the whole section). */
 export function useGamesSettings() {
   return useQuery({

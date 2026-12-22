@@ -16,6 +16,7 @@ import {
   PiUserFill,
 } from "react-icons/pi";
 import { cn } from "@/lib/utils";
+import { useGamesHidden } from "@/components/games/useGames";
 
 // Outline when idle, filled + pink when it is the page you are on.
 const items: { href: string; label: string; icon: IconType; active: IconType }[] = [
@@ -39,6 +40,8 @@ const items: { href: string; label: string; icon: IconType; active: IconType }[]
  */
 export function BottomNav() {
   const pathname = usePathname();
+  const gamesHidden = useGamesHidden();
+  const shown = gamesHidden ? items.filter((it) => it.href !== "/games") : items;
   return (
     <nav
       data-tour="nav-bottom"
@@ -52,8 +55,8 @@ export function BottomNav() {
       )}
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
-      <ul className="grid grid-cols-5">
-        {items.map((it) => {
+      <ul className={cn("grid", shown.length === 5 ? "grid-cols-5" : "grid-cols-4")}>
+        {shown.map((it) => {
           const active = pathname === it.href || pathname?.startsWith(it.href + "/");
           const Icon = active ? it.active : it.icon;
           return (

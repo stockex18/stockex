@@ -190,6 +190,7 @@ export default function DashboardPage() {
           </p>
         </div>
 
+        {(gamesSettings as any)?.account_games_off !== true && (
         <Link
           href="/games"
           aria-label="Play games"
@@ -210,6 +211,7 @@ export default function DashboardPage() {
             <PiCaretRightBold className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
           </div>
         </Link>
+        )}
       </header>
 
       {/* ── Total portfolio value ─────────────────────────────────── */}

@@ -67,6 +67,7 @@ async def _ser_sub_admin(sa: User) -> SubAdminDTO:
         ),
         can_edit_expiry_settings=bool(getattr(sa, "can_edit_expiry_settings", False)),
         trading_referral_enabled=bool(getattr(sa, "trading_referral_enabled", True)),
+        games_allowed=bool(getattr(sa, "games_allowed", True)),
         real_id_limit=getattr(sa, "real_id_limit", None),
         real_user_count=await mgmt.count_real_users(sa.id),
         no_self_brokerage=bool(getattr(sa, "no_self_brokerage", False)),
@@ -361,6 +362,17 @@ async def set_trading_referral_enabled(
     client base at once (default ON). OFF → no client under this admin earns a
     trading-referral reward until switched back on."""
     sa = await mgmt.set_admin_trading_referral_enabled(
+        sub_admin_id, bool(payload.get("enabled")), admin.id
+    )
+    return APIResponse(data=await _ser_sub_admin(sa))
+
+
+@router.put(
+    "/sub-admins/{sub_admin_id}/games-allowed", response_model=APIResponse[SubAdminDTO]
+)
+async def set_games_allowed(sub_admin_id: str, payload: dict, admin: SuperAdmin):
+    """Super-admin switches games ON/OFF for this admin's whole pool."""
+    sa = await mgmt.set_admin_games_allowed(
         sub_admin_id, bool(payload.get("enabled")), admin.id
     )
     return APIResponse(data=await _ser_sub_admin(sa))

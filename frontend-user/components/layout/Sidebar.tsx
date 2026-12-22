@@ -21,6 +21,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { useGamesHidden } from "@/components/games/useGames";
 import {
   buildWhatsappUrl,
   useSupportContacts,
@@ -53,6 +54,7 @@ export function Sidebar() {
     "Hi, I need help with my StockEx account",
   );
   const hasAnySupport = !!waUrl;
+  const gamesHidden = useGamesHidden();
 
   return (
     <aside
@@ -80,7 +82,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-2 scrollbar-thin">
-        {items.map((it) => {
+        {items.filter((it) => !(gamesHidden && it.href === "/games")).map((it) => {
           const active =
             pathname === it.href ||
             (it.href !== "/dashboard" && pathname?.startsWith(it.href));

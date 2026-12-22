@@ -188,7 +188,7 @@ def window_open_close_ist(
     return open_dt, close_dt
 
 
-_SWITCHES = {"games_enabled": 1, "games_disabled": 1}
+_SWITCHES = {"games_enabled": 1, "games_disabled": 1, "games_allowed": 1}
 
 
 def pool_above(doc) -> list:
@@ -205,7 +205,7 @@ async def off_among(ids) -> tuple[bool, set[str]]:
     if not ids:
         return all_off, keys
     async for d in User.get_motor_collection().find({"_id": {"$in": ids}}, _SWITCHES):
-        all_off = all_off or d.get("games_enabled", True) is False
+        all_off = all_off or d.get("games_enabled", True) is False or d.get("games_allowed", True) is False
         keys |= set(d.get("games_disabled") or [])
     return all_off, keys
 

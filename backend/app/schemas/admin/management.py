@@ -90,6 +90,7 @@ class SubAdminDTO(BaseModel):
     fixed_brokerage_rate: str | None = None
     can_edit_expiry_settings: bool = False  # SA-granted expiry-edit unlock
     trading_referral_enabled: bool = True  # SA master switch, whole-pool trading referral
+    games_allowed: bool = True  # SA switch, games for this admin's whole pool
     real_id_limit: int | None = None  # SA cap on real client IDs; None = unlimited
     real_user_count: int = 0  # real (non-demo, not closed) clients in the pool
     no_self_brokerage: bool = False  # No-brokerage admin type (self users' brokerage → SA)

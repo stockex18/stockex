@@ -32,6 +32,7 @@ import { AccountsAPI, GamesAPI } from "@/lib/api";
 import { WALLET_CODE, WALLET_LABEL, SEGMENT_KINDS, type WalletKind } from "@/lib/wallets";
 import { TransferDialog } from "@/components/accounts/TransferDialog";
 import { TransferDialog as GamesTransferDialog } from "@/components/games/TransferDialog";
+import { useGamesHidden } from "@/components/games/useGames";
 
 // Per trading wallet: what it trades, its icon and its colour family.
 const META: Record<
@@ -114,6 +115,9 @@ export default function AccountsPage() {
   const [gamesTxIn, setGamesTxIn] = useState(false);
   const [gamesTxOut, setGamesTxOut] = useState(false);
   const [hide, setHide] = useState(false);
+  // Games switched off for this account: keep only "To Main", so coins
+  // already in the games wallet can still come out.
+  const gamesHidden = useGamesHidden();
 
   const { data } = useQuery({
     queryKey: ["accounts"],
@@ -321,13 +325,17 @@ export default function AccountsPage() {
               {hide ? "••••" : money(gamesWallet?.balance ?? 0)}
             </div>
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            <button type="button" onClick={() => router.push("/games")} className={brandBtn}>
-              <PiGameControllerFill className="size-4" /> Play
-            </button>
-            <button type="button" onClick={() => setGamesTxIn(true)} className={outlineBtn}>
-              <PiPlusBold className="size-4" /> Add Coins
-            </button>
+          <div className={cn("mt-3 grid gap-2", gamesHidden ? "grid-cols-1" : "grid-cols-3")}>
+            {!gamesHidden && (
+              <>
+                <button type="button" onClick={() => router.push("/games")} className={brandBtn}>
+                  <PiGameControllerFill className="size-4" /> Play
+                </button>
+                <button type="button" onClick={() => setGamesTxIn(true)} className={outlineBtn}>
+                  <PiPlusBold className="size-4" /> Add Coins
+                </button>
+              </>
+            )}
             <button type="button" onClick={() => setGamesTxOut(true)} className={outlineBtn}>
               <PiArrowsLeftRightBold className="size-4" /> To Main
             </button>

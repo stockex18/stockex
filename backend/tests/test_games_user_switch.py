@@ -87,6 +87,28 @@ def test_an_admins_switch_does_not_reach_another_admins_users(monkeypatch):
     assert _play(_settings(), who=OTHER) is None
 
 
+def test_the_super_admins_switch_on_an_admin_blocks_that_pool_even_with_the_admins_own_on(monkeypatch):
+    _wire(monkeypatch, {ADMIN: {"games_allowed": False, "games_enabled": True}})
+    with pytest.raises(GameDisabledError, match="turned off for your account"):
+        _play(_settings())
+    assert _play(_settings(), who=OTHER) is None
+    all_off, _ = asyncio.run(common.games_off_for(USER))
+    assert all_off is True
+
+
+def test_the_admins_pool_panel_shows_the_super_admins_switch(monkeypatch):
+    _wire(monkeypatch, {})
+    s = types.SimpleNamespace(games_enabled=True, games={})
+    view = asyncio.run(admin_games._games_view(s, {"games_allowed": False}, []))
+    assert view["above_enabled"] is False and view["enabled"] is True
+    view = asyncio.run(admin_games._games_view(s, {}, []))
+    assert view["above_enabled"] is True
+
+
+def test_the_app_is_told_to_hide_games_when_the_account_is_off():
+    assert 'cached["account_games_off"] = all_off' in inspect.getsource(user_games.get_settings)
+
+
 def test_every_game_goes_through_the_one_gate_with_its_own_key():
     for svc, arg in ((bracket_service, "GAME_KEY"), (jackpot_service, "game_key"),
                      (number_service, "game_key"), (updown_service, "game_key")):

@@ -523,6 +523,10 @@ class User(TimestampMixin):
     # Game keys (GAME_KEYS) turned off for this user alone, one by one
     # (Segment Settings → Users → Games). Empty = every game the platform has on.
     games_disabled: list[str] = Field(default_factory=list)
+    # On an admin: the super admin's switch for that admin's whole pool
+    # (Sub-admins → 3-dot → Games). Separate from games_enabled, which the
+    # admin flips for their own pool, so the admin cannot undo it.
+    games_allowed: bool = True
     # Referral tracking (first-win-per-game gate for referral rewards).
     game_referral: GameReferralStats | None = None
     # Referrer link (mirrors Stockex User.referredBy). Set at signup when a

@@ -309,6 +309,30 @@ async def set_admin_trading_referral_enabled(
     return sa
 
 
+async def set_admin_games_allowed(
+    sub_admin_id: str | PydanticObjectId,
+    allowed: bool,
+    actor_id: PydanticObjectId,
+) -> User:
+    """Super-admin switches games ON/OFF for this admin's WHOLE pool (operator,
+    22 Dec). OFF → no user under this admin can see or play a game; the admin
+    cannot switch it back from their own Segment Settings → Games."""
+    sa = await _get_sub_admin_or_404(sub_admin_id)
+    old = bool(getattr(sa, "games_allowed", True))
+    sa.games_allowed = bool(allowed)
+    await sa.save()
+    await log_event(
+        action=AuditAction.SUB_ADMIN_PNL_SHARE_UPDATE,
+        entity_type="User",
+        entity_id=sa.id,
+        actor_id=actor_id,
+        target_user_id=sa.id,
+        old_values={"games_allowed": old},
+        new_values={"games_allowed": sa.games_allowed},
+    )
+    return sa
+
+
 async def set_pnl_share(
     sub_admin_id: str | PydanticObjectId,
     pct: Decimal,

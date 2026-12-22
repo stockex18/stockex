@@ -194,7 +194,7 @@ function GamesSwitches({
   const stoppedAbove = !data.platform_enabled
     ? "Games are OFF for all users (super admin)"
     : !data.above_enabled
-      ? "Games are OFF for the pool above (admin / broker)"
+      ? "Games are OFF from above (super admin, admin or broker)"
       : null;
   return (
     <div className="space-y-3">

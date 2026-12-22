@@ -20,6 +20,7 @@ import {
   Percent,
   DollarSign,
   Gift,
+  Gamepad2,
   Ban,
   IdCard,
 } from "lucide-react";
@@ -224,6 +225,19 @@ export default function SubAdminsPage() {
     },
     onError: (e: any) => toast.error(e.message),
   });
+  const gamesMut = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      ManagementAPI.setGamesAllowed(id, enabled),
+    onSuccess: (_d, v) => {
+      toast.success(
+        v.enabled
+          ? "Games ON for this admin's users"
+          : "Games OFF — no user under this admin can see or play games"
+      );
+      qc.invalidateQueries({ queryKey: ["admin", "sub-admins"] });
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
   const idLimitMut = useMutation({
     mutationFn: ({ id, limit }: { id: string; limit: number | null }) =>
       ManagementAPI.setRealIdLimit(id, limit),
@@ -377,6 +391,16 @@ export default function SubAdminsPage() {
                   <Gift className="size-4 text-emerald-500" />
                 )}
                 Trading referral · {r.trading_referral_enabled === false ? "OFF" : "ON"}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => gamesMut.mutate({ id: r.id, enabled: r.games_allowed === false })}
+              >
+                <Gamepad2
+                  className={
+                    r.games_allowed === false ? "size-4 text-muted-foreground" : "size-4 text-emerald-500"
+                  }
+                />
+                Games · {r.games_allowed === false ? "OFF" : "ON"}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {

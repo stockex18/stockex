@@ -114,6 +114,7 @@ def _switch_update(payload: dict) -> tuple[dict, str | None, bool]:
 async def _games_view(s: GameSettings, own: dict, above: list) -> dict:
     """One node's switches beside the platform's and the pools' above it."""
     above_off, above_keys = await off_among(above)
+    above_off = above_off or own.get("games_allowed", True) is False  # super admin's, on an admin
     mine = set(own.get("games_disabled") or [])
     return {
         "platform_enabled": s.games_enabled,
@@ -160,7 +161,8 @@ def _pool_owner(admin: User) -> User:
 async def get_pool(admin: User = Depends(require_perm("segment_settings", "read"))):
     me = _pool_owner(admin)
     s = await GameSettings.load_singleton()
-    own = {"games_enabled": me.games_enabled, "games_disabled": me.games_disabled}
+    own = {"games_enabled": me.games_enabled, "games_disabled": me.games_disabled,
+           "games_allowed": me.games_allowed}
     return APIResponse(data=await _games_view(s, own, pool_above(me)))
 
 

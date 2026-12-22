@@ -1524,6 +1524,9 @@ export const ManagementAPI = {
     unwrap<any>(
       api.put(`/admin/management/sub-admins/${id}/trading-referral-enabled`, { enabled })
     ),
+  /** Games ON/OFF for this admin's whole pool (super admin only). */
+  setGamesAllowed: (id: string, enabled: boolean) =>
+    unwrap<any>(api.put(`/admin/management/sub-admins/${id}/games-allowed`, { enabled })),
   updateSubAdmin: (id: string, body: { full_name?: string }) =>
     unwrap<any>(api.put(`/admin/management/sub-admins/${id}`, body)),
   updatePermissions: (id: string, permissions: Record<string, boolean>) =>
