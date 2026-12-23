@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from beanie import PydanticObjectId
 
@@ -92,6 +93,68 @@ def is_signup_closed(owner: User | None) -> bool:
     """Are new sign-ups closed on this owner's domain and referral code?"""
     code = (getattr(owner, "user_code", None) or "").strip().upper()
     return bool(code) and code in SIGNUP_CLOSED_OWNER_CODES
+
+
+_closed_ids_cache: dict[str, Any] = {"at": 0.0, "codes": None, "ids": []}
+
+
+async def signup_closed_owner_ids() -> list[PydanticObjectId]:
+    """Ids of the owners in `SIGNUP_CLOSED_OWNER_CODES`. Kept for a minute
+    (the broker picker asks on every keystroke); none when the list is empty.
+    If the lookup fails it answers "none" with a warning, so the broker
+    picker keeps working exactly as it did before this rule."""
+    if not SIGNUP_CLOSED_OWNER_CODES:
+        return []
+    c = _closed_ids_cache
+    now = time.monotonic()
+    if c["codes"] == SIGNUP_CLOSED_OWNER_CODES and now - c["at"] < 60:
+        return c["ids"]
+    try:
+        rows = await User.find(
+            {"user_code": {"$in": sorted(SIGNUP_CLOSED_OWNER_CODES)}}
+        ).to_list()
+    except Exception:  # noqa: BLE001
+        logger.warning("signup_closed_owner_ids_lookup_failed", exc_info=True)
+        return []
+    c.update(at=now, codes=SIGNUP_CLOSED_OWNER_CODES, ids=[r.id for r in rows])
+    return c["ids"]
+
+
+def is_under_closed_owner(broker: User, closed_ids) -> bool:
+    """Is `broker` a sign-ups-closed owner, or under one (a broker higher up
+    its chain, or its admin)? Such a broker takes no client by sign-up pick
+    or by profile switch: its owner adds clients from the panel (client
+    request, 23 Dec 2026)."""
+    if not closed_ids:
+        return False
+    chain = {
+        getattr(broker, "id", None),
+        getattr(broker, "assigned_admin_id", None),
+        *(getattr(broker, "broker_ancestry", None) or []),
+    }
+    return any(i in chain for i in closed_ids)
+
+
+async def broker_switch_locked_by(user: User) -> User | None:
+    """The sign-ups-closed owner above `user` (their broker, a broker higher
+    up their chain, or their admin), or None. Such an owner adds clients
+    from the panel, so those clients can't move themselves to another broker
+    from their profile either (client request, 23 Dec 2026)."""
+    if not SIGNUP_CLOSED_OWNER_CODES:
+        return None
+    ids = [
+        i
+        for i in (
+            getattr(user, "assigned_broker_id", None),
+            *(getattr(user, "broker_ancestry", None) or []),
+            getattr(user, "assigned_admin_id", None),
+        )
+        if i
+    ]
+    if not ids:
+        return None
+    owners = await User.find({"_id": {"$in": list(dict.fromkeys(ids))}}).to_list()
+    return next((o for o in owners if is_signup_closed(o)), None)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────

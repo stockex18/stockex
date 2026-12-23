@@ -190,7 +190,7 @@ export default function ProfilePage() {
           icon={Building2}
           tone="primary"
           label="Your broker"
-          sub={me?.broker ? `${brokerTitle(me.broker)}${me.broker.city ? " · " + me.broker.city : ""}` : "Choose / switch your broker"}
+          sub={me?.broker ? `${brokerTitle(me.broker)}${me.broker.city ? " · " + me.broker.city : ""}` : me?.can_change_broker === false ? "No broker set" : "Choose / switch your broker"}
           onClick={() => setSubView("broker")}
         />
         <ListRowLink
@@ -370,6 +370,9 @@ function BrokerForm({ me, onDone }: { me: any; onDone: () => any }) {
         )}
       </div>
 
+      {/* Clients of an owner with sign-ups closed can't switch (the server
+          refuses it too): they stay with the broker who added them. */}
+      {me?.can_change_broker !== false && (
       <div className="space-y-2">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Switch broker</div>
         <BrokerPicker value={picked?.id ?? null} onSelect={setPicked} gender={me?.gender ?? null} />
@@ -389,6 +392,7 @@ function BrokerForm({ me, onDone }: { me: any; onDone: () => any }) {
           Changing your broker affects future attribution only — your wallet, positions & history stay the same.
         </p>
       </div>
+      )}
     </div>
   );
 }

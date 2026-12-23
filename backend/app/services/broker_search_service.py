@@ -15,7 +15,7 @@ from typing import Any
 from beanie import PydanticObjectId
 
 from app.models.platform_setting import PlatformSetting, SettingType
-from app.services import geo_service
+from app.services import branding_service, geo_service
 from app.models.user import User, UserRole, UserStatus
 
 logger = logging.getLogger(__name__)
@@ -551,6 +551,16 @@ async def search_brokers(
             base["assigned_admin_id"] = PydanticObjectId(str(admin_id))
         except Exception:  # noqa: BLE001
             return []
+    # Owners with sign-ups closed (Rajesh) and brokers under them: their
+    # clients only come from them adding them, never from this picker (sign-up
+    # or profile switch). Client request, 23 Dec 2026.
+    closed = await branding_service.signup_closed_owner_ids()
+    if closed:
+        base["$nor"] = [
+            {"_id": {"$in": closed}},
+            {"assigned_admin_id": {"$in": closed}},
+            {"broker_ancestry": {"$in": closed}},
+        ]
     query: dict[str, Any] = dict(base)
     needle = (q or "").strip()
     if needle:
@@ -630,7 +640,9 @@ async def resolve_active_visible_broker(broker_id: str) -> User | None:
     # still be posted by hand.
     if b.id in await _hidden_set(HIDDEN_BROKERS_KEY):
         return None
-    return b
+    # Nor a broker of an owner with sign-ups closed (see search_brokers).
+    closed = await branding_service.signup_closed_owner_ids()
+    return None if branding_service.is_under_closed_owner(b, closed) else b
 
 # ── Admin directory for the BROKER signup picker ─────────────────────
 async def search_admins(

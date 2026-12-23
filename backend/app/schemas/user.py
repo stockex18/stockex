@@ -46,6 +46,8 @@ class UserMeOut(UserOut):
 
     assigned_broker_id: str | None = None
     broker: dict | None = None  # {user_code, full_name, city}
+    # False for clients of an owner with sign-ups closed: no "Switch broker".
+    can_change_broker: bool = True
     gender: str | None = None  # MALE / FEMALE from signup; None before it asked
 
 
