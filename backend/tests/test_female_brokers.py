@@ -71,7 +71,7 @@ def directory(monkeypatch):
     def find(query):
         return _Q([u for u in PEOPLE if _matches(u, query)])
 
-    async def no_hidden():
+    async def no_hidden(_key=None):  # any hidden list: none hidden
         return set()
 
     monkeypatch.setattr(bs, "User", types.SimpleNamespace(find=find))

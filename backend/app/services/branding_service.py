@@ -74,6 +74,11 @@ ORIGIN_PLATFORM: Final[str] = "PLATFORM"
 ORIGIN_BRANDED_REFERRAL: Final[str] = "BRANDED_REFERRAL"
 ORIGIN_CUSTOM_DOMAIN: Final[str] = "CUSTOM_DOMAIN"
 
+#: Who may own a brand (logo, brand name, custom domain). Admins only at
+#: first; brokers and sub-brokers joined on 22 Dec 2026 (client request:
+#: "domain feature for broker as well"). No per-broker permission switch.
+BRAND_OWNER_ROLES: Final[frozenset[UserRole]] = frozenset({UserRole.ADMIN, UserRole.BROKER})
+
 
 # ── Helpers ──────────────────────────────────────────────────────────
 def _ensure_enabled() -> None:
@@ -83,6 +88,33 @@ def _ensure_enabled() -> None:
         raise ValidationFailedError(
             "Branding feature is disabled (set BRANDING_ENABLED=true)"
         )
+
+
+def _require_brand_owner(user: User) -> None:
+    if user.role not in BRAND_OWNER_ROLES:
+        raise ValidationFailedError("Branding is only available for admin and broker accounts")
+
+
+def _is_active_brand_owner(user: User | None) -> bool:
+    """An ADMIN or a real (non-demo) BROKER whose account is ACTIVE."""
+    return (
+        user is not None
+        and user.role in BRAND_OWNER_ROLES
+        and user.status == UserStatus.ACTIVE
+        and not getattr(user, "is_demo", False)
+    )
+
+
+def has_branding(user: User) -> bool:
+    """Has this owner set anything of their own — a logo, a brand name or
+    a live custom domain? Only the white-label fields count: a broker's
+    plain display name (the one the signup broker-search shows) does NOT,
+    so brokers who only ever set that keep showing their admin's brand."""
+    return bool(
+        user.brand_name
+        or user.logo_url
+        or (user.custom_domain and user.custom_domain_status == STATUS_READY)
+    )
 
 
 def normalize_domain(raw: str | None) -> str | None:
@@ -121,8 +153,10 @@ def normalize_user_code(raw: str | None) -> str | None:
 
 
 def to_branding_payload(admin: User) -> dict:
-    """Public-safe branding fields for an admin (used by /by-code,
-    /by-domain, /me/branding). Hides any internal/PII data.
+    """Public-safe branding fields for a brand owner — an admin or a
+    broker (used by /by-code, /by-domain, /me/branding). Hides any
+    internal/PII data. `admin_id` is kept as the key name for older
+    clients; it is the OWNER's id, whichever role they have.
 
     `custom_domain_last_error` is included because the admin-side UI
     needs it to render the FAILED panel inline without a second
@@ -134,6 +168,7 @@ def to_branding_payload(admin: User) -> dict:
     """
     return {
         "admin_id": str(admin.id),
+        "owner_role": getattr(admin.role, "value", admin.role),
         "user_code": admin.user_code,
         "brand_name": admin.brand_name,
         "logo_url": admin.logo_url,
@@ -144,34 +179,15 @@ def to_branding_payload(admin: User) -> dict:
 
 
 # ── Public lookups ────────────────────────────────────────────────────
-async def find_admin_by_user_code(user_code: str) -> User | None:
-    """Lookup an ACTIVE ADMIN by their `user_code`. Case-insensitive.
-
-    Returns ``None`` for missing / non-admin / non-active rows so the
-    caller can map to a clean 404 without leaking which case hit.
-    """
+async def find_owner_by_user_code(user_code: str | None) -> User | None:
+    """An active brand owner — ADMIN or (non-demo) BROKER — by `user_code`.
+    Case-insensitive. ``None`` for missing / other roles / inactive, so
+    the caller maps it to a clean 404 without leaking which case hit."""
     code = normalize_user_code(user_code)
     if not code:
         return None
     user = await User.find_one(User.user_code == code)
-    if user is None or user.role != UserRole.ADMIN or user.status != UserStatus.ACTIVE:
-        return None
-    return user
-
-
-async def find_broker_by_user_code(user_code: str) -> User | None:
-    """Lookup an ACTIVE BROKER by their `user_code`. Case-insensitive.
-
-    Used for broker referral links so users registering via a broker's
-    link are automatically assigned under that broker.
-    """
-    code = normalize_user_code(user_code)
-    if not code:
-        return None
-    user = await User.find_one(User.user_code == code)
-    if user is None or user.role != UserRole.BROKER or user.status != UserStatus.ACTIVE:
-        return None
-    return user
+    return user if _is_active_brand_owner(user) else None
 
 
 async def find_platform_super_admin() -> User | None:
@@ -199,12 +215,11 @@ async def find_platform_super_admin() -> User | None:
     return await User.get(doc["_id"])
 
 
-async def find_admin_by_domain(domain: str) -> User | None:
-    """Lookup an admin by their configured ``custom_domain``.
+async def find_owner_by_domain(domain: str | None) -> User | None:
+    """The admin or broker whose ``custom_domain`` this is, else None.
 
-    Tries exact match first, then strips a leading ``www.`` so requests
-    landing on ``www.broker.com`` resolve to the same admin who saved
-    ``broker.com``.
+    A leading ``www.`` is stripped, so ``www.broker.com`` resolves to the
+    owner who saved ``broker.com``.
     """
     try:
         norm = normalize_domain(domain)
@@ -213,17 +228,70 @@ async def find_admin_by_domain(domain: str) -> User | None:
     if not norm:
         return None
     user = await User.find_one(User.custom_domain == norm)
+    return user if _is_active_brand_owner(user) else None
+
+
+def _chain_ids(user: User) -> list[PydanticObjectId]:
+    """Ids whose brand `user` may show, NEAREST first (client decision,
+    22 Dec 2026: "nearest wins").
+
+    * An admin or broker starts with themselves.
+    * Then the broker above: a client's own broker, a sub-broker's parent.
+    * Then the rest of the broker chain, nearest first. `broker_ancestry`
+      is stored root-first (a client's ends with their own broker, a
+      broker's ends with their parent), so it is read backwards.
+    * Then the admin.
+    """
+    out: list[PydanticObjectId] = []
+    if user.role in BRAND_OWNER_ROLES:
+        out.append(user.id)
+    if user.role != UserRole.ADMIN:
+        if user.assigned_broker_id:
+            out.append(user.assigned_broker_id)
+        out.extend(reversed(list(user.broker_ancestry or [])))
+        if user.assigned_admin_id:
+            out.append(user.assigned_admin_id)
+    seen: set = set()
+    return [x for x in out if x and not (x in seen or seen.add(x))]
+
+
+async def resolve_brand_owner(user: User | None) -> User | None:
+    """The NEAREST admin or broker above (or at) `user` who has set any
+    branding of their own, else None (the caller falls back to the
+    platform brand). A blocked, demo or brand-less link is skipped."""
     if user is None:
         return None
-    if user.role != UserRole.ADMIN or user.status != UserStatus.ACTIVE:
+    ids = _chain_ids(user)
+    if not ids:
         return None
-    return user
+    found = {u.id: u for u in await User.find({"_id": {"$in": ids}}).to_list()}
+    for i in ids:
+        owner = user if i == user.id else found.get(i)
+        if _is_active_brand_owner(owner) and has_branding(owner):
+            return owner
+    return None
+
+
+async def signup_branding_payload(owner: User) -> dict:
+    """Branding for a visitor arriving on `owner`'s domain or referral
+    link, before login: the nearest brand at or above `owner` (their own
+    when they have one), plus WHO a signup there belongs to — `owner`
+    themselves, whatever brand is shown. A broker with no logo of their
+    own shows their admin's, yet their signups still land under them."""
+    shown = await resolve_brand_owner(owner) or owner
+    out = to_branding_payload(shown)
+    out.update(
+        signup_owner_id=str(owner.id),
+        signup_owner_role=getattr(owner.role, "value", owner.role),
+        signup_owner_code=owner.user_code,
+    )
+    return out
 
 
 async def brand_domain_for_user(user: User) -> str | None:
-    """Return the READY ``custom_domain`` of the admin who owns ``user``
-    (via ``assigned_admin_id``), or ``None`` when there is no branded
-    domain to land on.
+    """Return the READY ``custom_domain`` of the brand `user` sees (the
+    nearest admin or broker with branding), or ``None`` when there is no
+    branded domain to land on.
 
     Used so cross-app handoffs (e.g. admin "Login as user" impersonation)
     open DIRECTLY on the tenant's own host instead of the shared platform
@@ -234,26 +302,17 @@ async def brand_domain_for_user(user: User) -> str | None:
     """
     if not settings.BRANDING_ENABLED:
         return None
-    admin_id = getattr(user, "assigned_admin_id", None)
-    if not admin_id:
+    owner = await resolve_brand_owner(user)
+    if owner is None or not owner.custom_domain or owner.custom_domain_status != STATUS_READY:
         return None
-    admin = await User.get(admin_id)
-    if (
-        admin is None
-        or admin.role != UserRole.ADMIN
-        or admin.status != UserStatus.ACTIVE
-        or not admin.custom_domain
-        or admin.custom_domain_status != STATUS_READY
-    ):
-        return None
-    return admin.custom_domain
+    return owner.custom_domain
 
 
 async def all_active_custom_domains() -> list[str]:
     """Used by the dynamic CORS allow-list. Returns lowercase apex
-    domains for every admin currently in READY status. Cheap query —
-    sparse-unique index makes this an O(k) scan where k = number of
-    admins with a domain set (≤ 100 expected)."""
+    domains for every admin and broker currently in READY status. Cheap
+    query — the partial-unique index on `custom_domain` makes this an
+    O(k) scan where k = owners with a domain set."""
     if not settings.BRANDING_ENABLED:
         return []
     coll = User.get_motor_collection()
@@ -261,72 +320,12 @@ async def all_active_custom_domains() -> list[str]:
         {
             "custom_domain": {"$ne": None},
             "custom_domain_status": STATUS_READY,
-            "role": UserRole.ADMIN.value,
+            "role": {"$in": [r.value for r in BRAND_OWNER_ROLES]},
             "status": UserStatus.ACTIVE.value,
         },
         {"custom_domain": 1},
     )
     return [doc["custom_domain"] async for doc in cursor]
-
-
-# ── Resolve admin from a register request (host + referral) ──────────
-async def resolve_signup_attribution(
-    *,
-    request_host: str | None,
-    referral_code: str | None,
-) -> tuple[PydanticObjectId | None, PydanticObjectId | None, list, str]:
-    """Return ``(assigned_admin_id, assigned_broker_id, broker_ancestry, signup_origin)``
-    for a /register call.
-
-    Resolution order — first hit wins:
-      1. If the request hostname matches an admin's ``custom_domain``
-         (and BRANDING_ENABLED) → CUSTOM_DOMAIN attribution.
-      2. Else if ``referral_code`` resolves to an active ADMIN →
-         BRANDED_REFERRAL (no broker assignment).
-      3. Else if ``referral_code`` resolves to an active BROKER →
-         BRANDED_REFERRAL with broker assignment (assigned_broker_id set,
-         assigned_admin_id cascaded from broker's admin).
-      4. Else → (None, None, [], PLATFORM) — super-admin pool.
-
-    Always returns a 4-tuple even when branding is disabled so the
-    register handler stays branchless.
-    """
-    # Custom domain attribution — requires BRANDING_ENABLED (white-label feature).
-    if settings.BRANDING_ENABLED and request_host:
-        try:
-            admin = await find_admin_by_domain(request_host)
-        except Exception:  # pragma: no cover - defensive
-            logger.exception("branding_resolve_by_domain_failed host=%s", request_host)
-            admin = None
-        if admin is not None:
-            return admin.id, None, [], ORIGIN_CUSTOM_DOMAIN
-
-    # Referral code attribution — NOT gated by BRANDING_ENABLED. This is
-    # core broker-hierarchy logic (assigning users under their referrer),
-    # not a white-label branding feature. Works regardless of the flag.
-    if referral_code:
-        try:
-            admin = await find_admin_by_user_code(referral_code)
-        except Exception:  # pragma: no cover
-            logger.exception(
-                "branding_resolve_by_user_code_failed code=%s", referral_code
-            )
-            admin = None
-        if admin is not None:
-            return admin.id, None, [], ORIGIN_BRANDED_REFERRAL
-
-        try:
-            broker = await find_broker_by_user_code(referral_code)
-        except Exception:  # pragma: no cover
-            logger.exception(
-                "branding_resolve_broker_by_user_code_failed code=%s", referral_code
-            )
-            broker = None
-        if broker is not None:
-            ancestry = list(broker.broker_ancestry or []) + [broker.id]
-            return broker.assigned_admin_id, broker.id, ancestry, ORIGIN_BRANDED_REFERRAL
-
-    return None, None, [], ORIGIN_PLATFORM
 
 
 # ── Admin-side mutations ──────────────────────────────────────────────
@@ -337,7 +336,7 @@ async def update_branding(
     custom_domain: str | None = None,
     clear_custom_domain: bool = False,
 ) -> User:
-    """Update brand_name and/or custom_domain on an ADMIN user.
+    """Update brand_name and/or custom_domain on an ADMIN or BROKER user.
 
     Setting ``custom_domain`` to a new value flips status to
     ``PENDING_DNS`` and clears any prior cert error, so the verify
@@ -346,8 +345,7 @@ async def update_branding(
     the row looks pristine — the cert on disk is left alone).
     """
     _ensure_enabled()
-    if admin.role != UserRole.ADMIN:
-        raise ValidationFailedError("Branding is only available for ADMIN users")
+    _require_brand_owner(admin)
 
     if brand_name is not None:
         # Empty string clears the brand name (frontend falls back to
@@ -369,7 +367,7 @@ async def update_branding(
             )
             if existing is not None:
                 raise ConflictError(
-                    f"Domain '{norm}' is already connected to another admin",
+                    f"Domain '{norm}' is already connected to another account",
                     details={"field": "custom_domain"},
                 )
             admin.custom_domain = norm
@@ -389,8 +387,7 @@ async def save_logo(admin: User, *, content: bytes, mime: str) -> User:
     best-effort deleted to keep the dir from growing unbounded.
     """
     _ensure_enabled()
-    if admin.role != UserRole.ADMIN:
-        raise ValidationFailedError("Branding is only available for ADMIN users")
+    _require_brand_owner(admin)
     if mime not in ALLOWED_LOGO_MIMES:
         raise ValidationFailedError(
             f"Unsupported logo mime '{mime}'. Allowed: "
@@ -568,8 +565,7 @@ async def begin_domain_verification(admin: User) -> User:
     happens on a worker (see ``app.workers.branding_tasks``).
     """
     _ensure_enabled()
-    if admin.role != UserRole.ADMIN:
-        raise ValidationFailedError("Branding is only available for ADMIN users")
+    _require_brand_owner(admin)
     if not admin.custom_domain:
         raise ValidationFailedError(
             "No custom_domain set. Save a domain first via PUT /admin/branding."
@@ -608,8 +604,7 @@ async def disconnect_domain(admin: User) -> User:
     """Clear ``custom_domain`` + status. Cert on disk is left alone
     (harmless until expiry) so re-connecting later is fast."""
     _ensure_enabled()
-    if admin.role != UserRole.ADMIN:
-        raise ValidationFailedError("Branding is only available for ADMIN users")
+    _require_brand_owner(admin)
     admin.custom_domain = None
     admin.custom_domain_status = None
     admin.custom_domain_last_error = None

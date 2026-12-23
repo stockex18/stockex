@@ -257,7 +257,7 @@ def directory(monkeypatch):
 
     fake_user = SimpleNamespace(find=find)
 
-    async def no_hidden():
+    async def no_hidden(_key=None):  # any hidden list: none hidden
         return set()
 
     monkeypatch.setattr(bs, "User", fake_user)

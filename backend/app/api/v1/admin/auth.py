@@ -34,14 +34,13 @@ async def _branding_fields_for(admin_user: User) -> dict:
                       Super-admin runs the whole system and is not part
                       of any tenant.
       - ADMIN       → their OWN brand_name / logo_url.
-      - BROKER      → branding INHERITED from their parent ADMIN
-                      (resolved via `assigned_admin_id`). Sub-brokers
-                      have the same `assigned_admin_id` populated by
-                      the broker-management service when they're
-                      minted, so this single hop covers any depth of
-                      sub-broker nesting without walking parent_id.
-                      A broker created directly under super-admin (no
-                      assigned_admin_id) gets platform default.
+      - BROKER      → the NEAREST brand at or above them (22 Dec 2026,
+                      brokers may brand too): their own, else their
+                      parent broker's, … else their admin's. With none
+                      set anywhere, their admin's row as before (so its
+                      custom_domain still feeds referral links). A broker
+                      directly under super-admin with no brand of their
+                      own gets platform default.
 
     The helper short-circuits when `BRANDING_ENABLED=false` so admins
     on a fresh deploy see the unchanged platform sidebar until the
@@ -58,17 +57,20 @@ async def _branding_fields_for(admin_user: User) -> dict:
             "custom_domain_status": admin_user.custom_domain_status,
         }
 
-    if admin_user.role == UserRole.BROKER and admin_user.assigned_admin_id is not None:
-        parent_admin = await User.get(admin_user.assigned_admin_id)
-        if (
-            parent_admin is not None
-            and parent_admin.role == UserRole.ADMIN
-        ):
+    if admin_user.role == UserRole.BROKER:
+        from app.services import branding_service
+
+        owner = await branding_service.resolve_brand_owner(admin_user)
+        if owner is None and admin_user.assigned_admin_id is not None:
+            parent_admin = await User.get(admin_user.assigned_admin_id)
+            if parent_admin is not None and parent_admin.role == UserRole.ADMIN:
+                owner = parent_admin
+        if owner is not None:
             return {
-                "brand_name": parent_admin.brand_name if settings.BRANDING_ENABLED else None,
-                "logo_url": parent_admin.logo_url if settings.BRANDING_ENABLED else None,
-                "custom_domain": parent_admin.custom_domain,
-                "custom_domain_status": parent_admin.custom_domain_status,
+                "brand_name": owner.brand_name if settings.BRANDING_ENABLED else None,
+                "logo_url": owner.logo_url if settings.BRANDING_ENABLED else None,
+                "custom_domain": owner.custom_domain,
+                "custom_domain_status": owner.custom_domain_status,
             }
 
     # SUPER_ADMIN, top-level brokers under super-admin pool, anything else.

@@ -48,10 +48,11 @@ def _gate() -> None:
 
 def _require_admin_role(admin) -> None:
     # SUPER_ADMIN can also configure their own row if they want to
-    # platform-brand. BROKER cannot — branding is admin-tier only.
-    if admin.role not in {UserRole.ADMIN, UserRole.SUPER_ADMIN}:
+    # platform-brand. Brokers and sub-brokers may brand too (client
+    # request, 22 Dec 2026) — their own logo, name and domain.
+    if admin.role not in {UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.BROKER}:
         raise InsufficientPermissionsError(
-            "Branding is only available for admin-tier accounts."
+            "Branding is only available for admin and broker accounts."
         )
 
 
