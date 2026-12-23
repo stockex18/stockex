@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InstallPwaButton } from "@/components/common/InstallPwaButton";
+import { useSignupClosed } from "@/lib/branding-context";
 
 const schema = z.object({
   identifier: z.string().min(3, "Enter your email or mobile"),
@@ -56,6 +57,8 @@ function LoginPageInner() {
   const [showPwd, setShowPwd] = useState(false);
   const [needs2fa, setNeeds2fa] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
+  // An owner's domain with sign-ups off: login only, no Try Demo / Register.
+  const signupClosed = useSignupClosed();
 
   useEffect(() => {
     if (!hydrated || !currentUser) return;
@@ -240,6 +243,7 @@ function LoginPageInner() {
       </form>
 
       {/* Demo account CTA — minimalist green */}
+      {!signupClosed && (
       <div className="space-y-2">
         <div className="relative flex items-center">
           <div className="flex-1 border-t border-border/50" />
@@ -281,15 +285,22 @@ function LoginPageInner() {
           )}
         </button>
       </div>
+      )}
 
       {/* Footer — "no account?" link + minimalist Install App CTA */}
       <div className="space-y-3">
-        <p className="text-center text-xs text-muted-foreground lg:text-sm">
-          Don&apos;t have an account?{" "}
-          <Link href="/register" className="font-semibold text-mp-primary hover:text-mp-primary/80">
-            Create one
-          </Link>
-        </p>
+        {signupClosed ? (
+          <p className="text-center text-xs text-muted-foreground lg:text-sm">
+            Don&apos;t have an account? Please contact your broker to open one.
+          </p>
+        ) : (
+          <p className="text-center text-xs text-muted-foreground lg:text-sm">
+            Don&apos;t have an account?{" "}
+            <Link href="/register" className="font-semibold text-mp-primary hover:text-mp-primary/80">
+              Create one
+            </Link>
+          </p>
+        )}
 
         <InstallAppBanner />
       </div>

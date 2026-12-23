@@ -98,6 +98,18 @@ async def _signup_brand_owner(payload: RegisterRequest, request: Request | None)
     return None, None
 
 
+def _refuse_if_signup_closed(owner) -> None:
+    """New sign-ups are closed for this owner's domain and referral code
+    (`branding_service.SIGNUP_CLOSED_OWNER_CODES`, client request 23 Dec
+    2026). The wording avoids "broker"/"admin": the signup form reopens its
+    picker on errors that mention either."""
+    if branding_service.is_signup_closed(owner):
+        brand = owner.brand_name or owner.full_name or owner.user_code
+        raise ValidationFailedError(
+            f"Sign-up isn't available here. Please contact {brand} to open your account."
+        )
+
+
 async def _placement_by_brand_owner(payload: RegisterRequest, request: Request | None):
     """Signup on an admin's or broker's own domain or link (client
     decision, 22 Dec 2026: "the domain decides"):
@@ -114,6 +126,7 @@ async def _placement_by_brand_owner(payload: RegisterRequest, request: Request |
     owner, origin = await _signup_brand_owner(payload, request)
     if owner is None:
         return None
+    _refuse_if_signup_closed(owner)
     if owner.role == UserRole.BROKER:
         return (
             owner.assigned_admin_id,
@@ -619,7 +632,12 @@ async def demo_login(request: Request):
 
     No signup required — returns a full JWT pair immediately. The shared demo
     account is flattened + re-funded to 🪙5,00,000 every 24h (demo_reset_loop).
+    Refused on a custom domain whose owner has new sign-ups closed.
     """
+    if settings.BRANDING_ENABLED:
+        owner = await branding_service.find_owner_by_domain(_signup_host(request))
+        if owner is not None:
+            _refuse_if_signup_closed(owner)
     pair = await auth_service.create_demo_session(
         ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
