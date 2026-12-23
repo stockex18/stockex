@@ -51,6 +51,9 @@ class UserMeOut(UserOut):
 
 class UpdateProfileRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=128)
+    # Login identifiers; validated + checked for duplicates server-side.
+    email: str | None = Field(default=None, max_length=254)
+    mobile: str | None = Field(default=None, max_length=16)
     photo_url: str | None = None
     communication: CommunicationPrefs | None = None
     kyc: KycInfo | None = None

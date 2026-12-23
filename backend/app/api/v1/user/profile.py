@@ -12,7 +12,7 @@ from app.models.audit_log import AuditAction
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.user import UpdateProfileRequest, UserMeOut
-from app.services import branding_service
+from app.services import branding_service, user_service
 from app.services.audit_service import log_event
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,13 @@ async def get_me(user: CurrentUser):
 
 @router.put("/me", response_model=APIResponse[UserMeOut])
 async def update_me(payload: UpdateProfileRequest, user: CurrentUser):
+    # Their own email / mobile (client request, 23 Dec 2026): validated,
+    # unique among clients, audit-logged. Done first: it raises on a bad or
+    # taken value before anything else is saved.
+    if payload.email is not None or payload.mobile is not None:
+        await user_service.change_contact(
+            user, email=payload.email, mobile=payload.mobile, actor_id=user.id
+        )
     if payload.full_name is not None:
         user.full_name = payload.full_name
     if payload.photo_url is not None:

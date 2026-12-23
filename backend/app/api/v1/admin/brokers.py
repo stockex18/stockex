@@ -271,7 +271,9 @@ async def get_broker(broker_id: str, actor: CurrentAdmin):
 async def update_broker(
     broker_id: str, payload: UpdateBrokerRequest, actor: CurrentAdmin
 ):
-    b = await svc.update_broker(actor, broker_id, full_name=payload.full_name)
+    b = await svc.update_broker(
+        actor, broker_id, full_name=payload.full_name, email=payload.email, mobile=payload.mobile
+    )
     return APIResponse(data=await _ser_broker(b))
 
 

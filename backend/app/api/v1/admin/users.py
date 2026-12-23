@@ -678,6 +678,20 @@ async def update_user(
         from app.services.admin_management_service import assert_real_id_room
 
         await assert_real_id_room(u.assigned_admin_id, broker_id=u.assigned_broker_id)
+    # Email / mobile (client request, 23 Dec 2026). A broker's client's contact
+    # is hidden from the admin above the broker, so that admin may not change
+    # it either — they could otherwise swap it without ever seeing it.
+    if payload.get("email") is not None or payload.get("mobile") is not None:
+        from app.api.v1.admin._contact import contact_hidden_from
+
+        if contact_hidden_from(admin, u):
+            raise HTTPException(
+                status_code=403,
+                detail="This client's contact details belong to their broker and can't be changed here.",
+            )
+        await user_service.change_contact(
+            u, email=payload.get("email"), mobile=payload.get("mobile"), actor_id=admin.id
+        )
     for k in ("full_name", "photo_url", "is_demo"):
         if k in payload and payload[k] is not None:
             setattr(u, k, payload[k])

@@ -52,6 +52,9 @@ class CreateBrokerRequest(BaseModel):
 
 class UpdateBrokerRequest(BaseModel):
     full_name: str | None = None
+    # Login identifiers; validated + checked for duplicates server-side.
+    email: str | None = None
+    mobile: str | None = None
 
 
 class UpdateBrokerPermissionsRequest(BaseModel):

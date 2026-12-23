@@ -293,7 +293,11 @@ async def update_sub_admin(
     sub_admin_id: str, payload: UpdateSubAdminRequest, admin: SuperAdmin
 ):
     sa = await mgmt.update_sub_admin(
-        sub_admin_id, full_name=payload.full_name, actor_id=admin.id
+        sub_admin_id,
+        full_name=payload.full_name,
+        actor_id=admin.id,
+        email=payload.email,
+        mobile=payload.mobile,
     )
     return APIResponse(data=await _ser_sub_admin(sa))
 

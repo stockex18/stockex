@@ -122,6 +122,87 @@ async def email_or_mobile_taken(
     return "mobile"
 
 
+def _clean_email(raw: str) -> str:
+    """Lower-cased, validated email (same rules as signup), or ValidationFailedError."""
+    from pydantic import EmailStr, TypeAdapter, ValidationError
+
+    value = (raw or "").strip().lower()
+    if not value:
+        raise ValidationFailedError("Email cannot be empty", details={"field": "email"})
+    try:
+        return str(TypeAdapter(EmailStr).validate_python(value)).lower()
+    except ValidationError as exc:
+        raise ValidationFailedError("Enter a valid email address", details={"field": "email"}) from exc
+
+
+async def change_contact(
+    user: User,
+    *,
+    email: str | None = None,
+    mobile: str | None = None,
+    actor_id: PydanticObjectId | None = None,
+) -> dict[str, str]:
+    """Change a user's email and/or mobile — any role (client, broker, admin,
+    super admin). Used by the person's own profile and by whoever manages them.
+
+    Both are login identifiers, so the same rules as signup apply: a valid
+    address / Indian mobile, and unique within the user's ROLE (the same person
+    may hold one number as a broker and one as a client). CLOSED accounts don't
+    count as conflicts. Saves, writes a CONTACT_CHANGE audit entry, and returns
+    the fields that actually changed (empty when nothing did). `None` leaves a
+    field as it is.
+    """
+    changes: dict[str, str] = {}
+    old: dict[str, str | None] = {}
+    if email is not None:
+        new_email = _clean_email(email)
+        if new_email != (user.email or "").lower():
+            changes["email"] = new_email
+    if mobile is not None:
+        new_mobile = normalize_mobile_in(mobile)
+        if not is_valid_mobile_in(new_mobile):
+            raise ValidationFailedError("Enter a valid 10-digit Indian mobile number", details={"field": "mobile"})
+        if new_mobile != (user.mobile or ""):
+            changes["mobile"] = new_mobile
+    if not changes:
+        return {}
+
+    for field, value in changes.items():
+        taken = await User.find_one(
+            {
+                field: value,
+                "role": getattr(user.role, "value", user.role),
+                "status": {"$ne": UserStatus.CLOSED.value},
+                "_id": {"$ne": user.id},
+            }
+        )
+        if taken is not None:
+            raise ConflictError(
+                f"This {field} is already used by another account",
+                details={"field": field},
+            )
+
+    for field, value in changes.items():
+        old[field] = getattr(user, field, None)
+        setattr(user, field, value)
+    await user.save()
+
+    from app.models.audit_log import AuditAction
+    from app.services.audit_service import log_event
+
+    await log_event(
+        action=AuditAction.CONTACT_CHANGE,
+        entity_type="User",
+        entity_id=user.id,
+        actor_id=actor_id or user.id,
+        target_user_id=user.id,
+        old_values=old,
+        new_values=dict(changes),
+        metadata={"self": (actor_id or user.id) == user.id},
+    )
+    return changes
+
+
 async def create_user(
     *,
     email: str,

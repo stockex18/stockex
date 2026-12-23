@@ -310,8 +310,16 @@ async def update_broker(
     broker_id: str | PydanticObjectId,
     *,
     full_name: str | None,
+    email: str | None = None,
+    mobile: str | None = None,
 ) -> User:
     b = await assert_broker_in_scope(actor, broker_id)
+    # Email / mobile go through the shared helper (validation, per-role
+    # duplicate check, its own CONTACT_CHANGE audit entry).
+    if email is not None or mobile is not None:
+        from app.services import user_service
+
+        await user_service.change_contact(b, email=email, mobile=mobile, actor_id=actor.id)
     changes: dict[str, Any] = {}
     if full_name is not None and full_name.strip() and full_name != b.full_name:
         changes["full_name"] = full_name.strip()

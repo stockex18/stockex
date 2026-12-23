@@ -35,6 +35,9 @@ class CreateSubAdminRequest(BaseModel):
 
 class UpdateSubAdminRequest(BaseModel):
     full_name: str | None = None
+    # Login identifiers; validated + checked for duplicates server-side.
+    email: str | None = None
+    mobile: str | None = None
 
 
 class UpdatePermissionsRequest(BaseModel):
