@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ArrowLeft,
+  AtSign,
   LogIn,
   Users,
   Wallet,
@@ -19,6 +20,7 @@ import { ManagementAPI, setTokens } from "@/lib/api";
 import { useAdminAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/common/PageHeader";
+import { EditContactDialog } from "@/components/common/EditContactDialog";
 import { DataTable, type Column } from "@/components/common/DataTable";
 import { STORAGE_KEYS } from "@/lib/constants";
 import type { AdminUser } from "@/types";
@@ -44,6 +46,7 @@ export default function SubAdminDetailPage() {
   });
 
   const [loggingIn, setLoggingIn] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
 
   if (admin?.role !== "SUPER_ADMIN") {
     return (
@@ -158,6 +161,11 @@ export default function SubAdminDetailPage() {
             >
               <ArrowLeft className="size-4" /> Back
             </Button>
+            {sa && (
+              <Button variant="outline" onClick={() => setContactOpen(true)}>
+                <AtSign className="size-4" /> Edit email / mobile
+              </Button>
+            )}
             <Button onClick={loginAsSubAdmin} disabled={loggingIn || !sa}>
               <LogIn className="size-4" />
               {loggingIn ? "Signing in…" : "Login as"}
@@ -165,6 +173,18 @@ export default function SubAdminDetailPage() {
           </div>
         }
       />
+
+      {sa && (
+        <EditContactDialog
+          open={contactOpen}
+          onOpenChange={setContactOpen}
+          title={`Edit email / mobile — ${sa.full_name}`}
+          email={sa.email}
+          mobile={sa.mobile}
+          onSave={(body) => ManagementAPI.updateSubAdmin(id!, body)}
+          onSaved={() => qc.invalidateQueries({ queryKey: ["admin", "sub-admin-report", id] })}
+        />
+      )}
 
       {/* Top stats grid — Users (clients) and Brokers are separate tiles
           so the client count isn't inflated by broker/sub-broker logins. */}

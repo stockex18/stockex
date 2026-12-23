@@ -7,7 +7,6 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   PiArrowLeft as ArrowLeft,
-  PiAt as AtSign,
   PiBell as Bell,
   PiBellRinging as BellRinging,
   PiBank as Building2,
@@ -23,7 +22,6 @@ import {
   PiEnvelopeSimple as Mail,
   PiChatCircle as MessageCircle,
   PiPalette as Palette,
-  PiPhone as Phone,
   PiReceipt as ReceiptText,
   PiShield as Shield,
   PiShieldCheck as ShieldCheck,
@@ -105,9 +103,16 @@ export default function ProfilePage() {
 
   const [subView, setSubView] = useState<SubView>("main");
   const [name, setName] = useState("");
+  // Own email / mobile are editable too (client request, 23 Dec 2026).
+  const [email, setEmail] = useState("");
+  const [mobile, setMobile] = useState("");
   useEffect(() => {
     if (me?.full_name) setName(me.full_name);
   }, [me?.full_name]);
+  useEffect(() => {
+    setEmail(me?.email ?? "");
+    setMobile(me?.mobile ?? "");
+  }, [me?.email, me?.mobile]);
 
   // Only a genuinely-logged-out state (no cached user AND nothing fetched)
   // shows the loader / error wall now.
@@ -137,7 +142,11 @@ export default function ProfilePage() {
             me={me}
             name={name}
             setName={setName}
-            onSave={() => save(name, refetch)}
+            email={email}
+            setEmail={setEmail}
+            mobile={mobile}
+            setMobile={setMobile}
+            onSave={() => save({ name, email, mobile, me }, refetch)}
           />
         )}
         {subView === "broker" && <BrokerForm me={me} onDone={refetch} />}
@@ -607,11 +616,19 @@ function PersonalForm({
   me,
   name,
   setName,
+  email,
+  setEmail,
+  mobile,
+  setMobile,
   onSave,
 }: {
   me: any;
   name: string;
   setName: (v: string) => void;
+  email: string;
+  setEmail: (v: string) => void;
+  mobile: string;
+  setMobile: (v: string) => void;
   onSave: () => void;
 }) {
   return (
@@ -620,8 +637,27 @@ function PersonalForm({
         <Field label="Full name">
           <Input value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
         </Field>
-        <ReadRow icon={AtSign} label="Email" value={me.email} />
-        <ReadRow icon={Phone} label="Mobile" value={me.mobile} />
+        <Field label="Email">
+          <Input
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="h-11"
+          />
+        </Field>
+        <Field label="Mobile">
+          <Input
+            inputMode="numeric"
+            autoComplete="tel"
+            value={mobile}
+            onChange={(e) => setMobile(e.target.value.replace(/[^\d+]/g, "").slice(0, 13))}
+            className="h-11"
+          />
+        </Field>
+        <p className="-mt-2 text-[11px] text-muted-foreground">
+          You log in with your email or mobile — after changing them, use the new one.
+        </p>
         <ReadRow
           icon={IdCard}
           label="User code"
@@ -852,9 +888,17 @@ function SupportLinks() {
 // ─────────────────────────────────────────────────────────────────
 // Save helper + atoms
 // ─────────────────────────────────────────────────────────────────
-async function save(name: string, refetch: () => any) {
+async function save(
+  { name, email, mobile, me }: { name: string; email: string; mobile: string; me: any },
+  refetch: () => any,
+) {
+  // Only what changed is sent; the server validates email / mobile and
+  // refuses one already used by another account.
+  const body: Record<string, string> = { full_name: name };
+  if (email.trim() && email.trim().toLowerCase() !== String(me?.email ?? "").toLowerCase()) body.email = email.trim();
+  if (mobile.trim() && mobile.trim() !== String(me?.mobile ?? "")) body.mobile = mobile.trim();
   try {
-    await ProfileAPI.update({ full_name: name });
+    await ProfileAPI.update(body);
     toast.success("Profile updated");
     refetch();
   } catch (e: any) {

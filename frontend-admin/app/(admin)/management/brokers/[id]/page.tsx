@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ArrowLeft,
+  AtSign,
   LogIn,
   Users,
   Wallet,
@@ -19,6 +20,7 @@ import { BrokerMgmtAPI, setTokens } from "@/lib/api";
 import { useAdminAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/common/PageHeader";
+import { EditContactDialog } from "@/components/common/EditContactDialog";
 import { DataTable, type Column } from "@/components/common/DataTable";
 import { STORAGE_KEYS } from "@/lib/constants";
 import type { AdminUser } from "@/types";
@@ -45,6 +47,12 @@ export default function BrokerDetailPage() {
       !!admin.broker_permissions &&
       ["VIEW", "EDIT"].includes(admin.broker_permissions.sub_brokers));
 
+  // Editing a broker's email / mobile: anyone who may EDIT brokers here.
+  const canEditContact =
+    admin?.role === "SUPER_ADMIN" ||
+    (admin?.role === "ADMIN" && !!admin.admin_permissions?.brokers) ||
+    (admin?.role === "BROKER" && admin.broker_permissions?.sub_brokers === "EDIT");
+
   const { data, isFetching } = useQuery({
     queryKey: ["admin", "broker-report", id],
     queryFn: () => BrokerMgmtAPI.report(id!),
@@ -53,6 +61,7 @@ export default function BrokerDetailPage() {
   });
 
   const [loggingIn, setLoggingIn] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
 
   if (!canManage) {
     return (
@@ -159,6 +168,11 @@ export default function BrokerDetailPage() {
             >
               <ArrowLeft className="size-4" /> Back
             </Button>
+            {canEditContact && broker && (
+              <Button variant="outline" onClick={() => setContactOpen(true)}>
+                <AtSign className="size-4" /> Edit email / mobile
+              </Button>
+            )}
             <Button onClick={loginAsBroker} disabled={loggingIn || !broker}>
               <LogIn className="size-4" />
               {loggingIn ? "Signing in…" : "Login as"}
@@ -166,6 +180,18 @@ export default function BrokerDetailPage() {
           </div>
         }
       />
+
+      {broker && (
+        <EditContactDialog
+          open={contactOpen}
+          onOpenChange={setContactOpen}
+          title={`Edit email / mobile — ${broker.full_name}`}
+          email={broker.email}
+          mobile={broker.mobile}
+          onSave={(body) => BrokerMgmtAPI.update(id!, body)}
+          onSaved={() => qc.invalidateQueries({ queryKey: ["admin", "broker-report", id] })}
+        />
+      )}
 
       {/* Top stats grid */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5">

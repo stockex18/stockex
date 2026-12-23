@@ -354,7 +354,15 @@ export const AdminMeAPI = {
   // Self-service profile — a BROKER sets their public `city` and PIN so they
   // appear in the signup broker-search.
   profile: () => unwrap<any>(api.get("/admin/me/profile")),
-  setProfile: (body: { city?: string; pincode?: string; brand_name?: string; full_name?: string; gender?: string }) =>
+  setProfile: (body: {
+    city?: string;
+    pincode?: string;
+    brand_name?: string;
+    full_name?: string;
+    gender?: string;
+    email?: string;
+    mobile?: string;
+  }) =>
     unwrap<any>(api.put("/admin/me/profile", body)),
   // Self-release held games commission (temporary_balance → own main wallet).
   // Omit `amount` (or pass null) to release the full held balance.
@@ -1428,7 +1436,7 @@ export const BrokerMgmtAPI = {
   /** Games ON/OFF for a broker's / sub-broker's subtree (anyone above it). */
   setGamesAllowed: (id: string, enabled: boolean) =>
     unwrap<any>(api.put(`/admin/management/brokers/${id}/games-allowed`, { enabled })),
-  update: (id: string, body: { full_name?: string }) =>
+  update: (id: string, body: { full_name?: string; email?: string; mobile?: string }) =>
     unwrap<any>(api.put(`/admin/management/brokers/${id}`, body)),
   updatePermissions: (id: string, permissions: Record<string, "OFF" | "VIEW" | "EDIT">) =>
     unwrap<{ broker: any; cascaded_changes: any[] }>(
@@ -1530,7 +1538,7 @@ export const ManagementAPI = {
   /** Games ON/OFF for this admin's whole pool (super admin only). */
   setGamesAllowed: (id: string, enabled: boolean) =>
     unwrap<any>(api.put(`/admin/management/sub-admins/${id}/games-allowed`, { enabled })),
-  updateSubAdmin: (id: string, body: { full_name?: string }) =>
+  updateSubAdmin: (id: string, body: { full_name?: string; email?: string; mobile?: string }) =>
     unwrap<any>(api.put(`/admin/management/sub-admins/${id}`, body)),
   updatePermissions: (id: string, permissions: Record<string, boolean>) =>
     unwrap<any>(api.put(`/admin/management/sub-admins/${id}/permissions`, { permissions })),

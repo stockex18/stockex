@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Activity,
+  AtSign,
   Ban,
   BookOpen,
   Check,
@@ -34,6 +35,7 @@ import {
 } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusPill } from "@/components/common/StatusPill";
+import { EditContactDialog } from "@/components/common/EditContactDialog";
 import { cn, formatINR } from "@/lib/utils";
 
 export default function UserDetailPage() {
@@ -118,6 +120,7 @@ export default function UserDetailPage() {
   // eye toggle, length / mismatch guards, and a single-flight submit so
   // a double-click can't fire two POSTs.
   const [resetOpen, setResetOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
   const [resetPw, setResetPw] = useState("");
   const [resetPw2, setResetPw2] = useState("");
   const [resetShow, setResetShow] = useState(false);
@@ -202,6 +205,13 @@ export default function UserDetailPage() {
             <Button variant="outline" onClick={openResetDialog}>
               <KeyRound className="size-4" /> Reset password
             </Button>
+            {/* Not offered when the contact is hidden from this viewer (a
+                broker's client, seen by the admin above the broker). */}
+            {!u.contact_hidden && (
+              <Button variant="outline" onClick={() => setContactOpen(true)}>
+                <AtSign className="size-4" /> Edit email / mobile
+              </Button>
+            )}
             {/* Auto-settlement toggle — same shape as the Block button.
                 ON (default): green ShieldCheck. OFF: amber ShieldOff —
                 signals risk mode at a glance. Click runs through a
@@ -301,6 +311,16 @@ export default function UserDetailPage() {
           the keyboard-only flow stays one-handed; the eye toggle swaps
           both fields together so the admin can verify what they typed
           without losing the visibility state on confirm. */}
+      <EditContactDialog
+        open={contactOpen}
+        onOpenChange={setContactOpen}
+        title={`Edit email / mobile — ${u.full_name}`}
+        email={u.email}
+        mobile={u.mobile}
+        onSave={(body) => UsersAPI.update(id, body)}
+        onSaved={() => qc.invalidateQueries({ queryKey: ["admin", "user", id] })}
+      />
+
       <Dialog open={resetOpen} onOpenChange={setResetOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>

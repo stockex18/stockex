@@ -156,8 +156,14 @@ async def update_sub_admin(
     *,
     full_name: str | None,
     actor_id: PydanticObjectId,
+    email: str | None = None,
+    mobile: str | None = None,
 ) -> User:
     sa = await _get_sub_admin_or_404(sub_admin_id)
+    if email is not None or mobile is not None:
+        from app.services import user_service
+
+        await user_service.change_contact(sa, email=email, mobile=mobile, actor_id=actor_id)
     changes: dict[str, Any] = {}
     if full_name is not None and full_name.strip() and full_name != sa.full_name:
         changes["full_name"] = full_name.strip()

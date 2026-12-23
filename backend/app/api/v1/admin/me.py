@@ -54,6 +54,8 @@ async def my_profile(admin: CurrentAdmin):
             "id": str(admin.id),
             "user_code": admin.user_code,
             "full_name": admin.full_name,
+            "email": admin.email,
+            "mobile": admin.mobile,
             "city": getattr(admin, "city", None),
             "pincode": getattr(admin, "pincode", None),
             "brand_name": getattr(admin, "broker_brand_name", None),
@@ -77,6 +79,15 @@ async def update_my_profile(payload: dict, admin: CurrentAdmin):
     user = await User.get(admin.id)
     if user is None:
         raise HTTPException(status_code=404, detail="Not found")
+    # Their own email / mobile (client request, 23 Dec 2026): validated, unique
+    # within their role, audit-logged. First, so a bad or taken value is
+    # refused before anything else on the form is saved.
+    if payload.get("email") is not None or payload.get("mobile") is not None:
+        from app.services import user_service
+
+        await user_service.change_contact(
+            user, email=payload.get("email"), mobile=payload.get("mobile"), actor_id=user.id
+        )
     # A BROKER's city and PIN are what the client-side picker searches, so a
     # broker may change them but not blank them — a blank one drops them out
     # of every City / PIN search. Admins and the SA are not in that picker.
@@ -117,6 +128,8 @@ async def update_my_profile(payload: dict, admin: CurrentAdmin):
         data={
             "id": str(user.id),
             "full_name": user.full_name,
+            "email": getattr(user, "email", None),
+            "mobile": getattr(user, "mobile", None),
             "city": user.city,
             "pincode": user.pincode,
             "brand_name": user.broker_brand_name,

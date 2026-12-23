@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import {
+  AtSign,
   Bell,
   BellOff,
   Building2,
@@ -17,6 +18,7 @@ import {
   MapPin,
   Moon,
   Palette,
+  Phone,
   Play,
   Search,
   ShieldCheck,
@@ -35,6 +37,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { PortfolioCapCard } from "@/components/admin/PortfolioCapCard";
 import { PageHeader } from "@/components/common/PageHeader";
 import { MY_PROFILE_KEY } from "@/components/common/BrokerAreaBanner";
+import { EditContactDialog } from "@/components/common/EditContactDialog";
 import { cn } from "@/lib/utils";
 import { playNotifyPing } from "@/lib/notify-sound";
 
@@ -507,6 +510,17 @@ function ThemeCard() {
 
 function ProfileCard() {
   const admin = useAdminAuthStore((s) => s.admin);
+  const refreshMe = useAdminAuthStore((s) => s.refreshMe);
+  // Own email / mobile (client request, 23 Dec 2026). The signed-in record
+  // has no mobile, so both are read from /admin/me/profile.
+  const [contact, setContact] = useState<{ email: string | null; mobile: string | null } | null>(null);
+  const [contactOpen, setContactOpen] = useState(false);
+  useEffect(() => {
+    if (!admin) return;
+    AdminMeAPI.profile()
+      .then((p: any) => setContact({ email: p?.email ?? null, mobile: p?.mobile ?? null }))
+      .catch(() => setContact({ email: admin.email ?? null, mobile: null }));
+  }, [admin]);
   if (!admin) {
     return (
       <Card>
@@ -555,13 +569,29 @@ function ProfileCard() {
         </div>
 
         <ul className="space-y-1.5 text-sm">
-          <ProfileRow Icon={Mail} label="Email" value={admin.email || "—"} />
+          <ProfileRow Icon={Mail} label="Email" value={contact?.email || admin.email || "—"} />
+          <ProfileRow Icon={Phone} label="Mobile" value={contact?.mobile || "—"} />
           <ProfileRow
             Icon={ShieldCheck}
             label="Role"
             value={String(admin.role).replace(/_/g, " ")}
           />
         </ul>
+        <Button variant="outline" size="sm" onClick={() => setContactOpen(true)} disabled={!contact}>
+          <AtSign className="size-4" /> Edit email / mobile
+        </Button>
+        <EditContactDialog
+          open={contactOpen}
+          onOpenChange={setContactOpen}
+          title="Edit your email / mobile"
+          email={contact?.email ?? admin.email}
+          mobile={contact?.mobile}
+          onSave={async (body) => {
+            const res: any = await AdminMeAPI.setProfile(body);
+            setContact({ email: res?.email ?? null, mobile: res?.mobile ?? null });
+          }}
+          onSaved={() => void refreshMe()}
+        />
 
         <CityEditor />
       </CardContent>
