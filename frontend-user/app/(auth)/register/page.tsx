@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useBranding } from "@/lib/branding-context";
+import { useBranding, useSignupClosed } from "@/lib/branding-context";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -101,8 +101,38 @@ function passwordStrength(pwd: string): Strength {
 export default function RegisterPage() {
   return (
     <Suspense fallback={null}>
-      <RegisterPageInner />
+      <RegisterGate />
     </Suspense>
+  );
+}
+
+/** On an owner's domain or referral link with sign-ups closed (client
+ *  request, 23 Dec 2026) there is no form — the server would refuse it
+ *  anyway — just a pointer to login. Otherwise the normal form. */
+function RegisterGate() {
+  const signupClosed = useSignupClosed();
+  const { branding } = useBranding();
+  if (!signupClosed) return <RegisterPageInner />;
+  const brand = (branding?.brand_name ?? "").trim();
+  return (
+    <div className="space-y-4 text-center">
+      <div className="mx-auto grid size-12 place-items-center rounded-full bg-muted">
+        <Lock className="size-5 text-muted-foreground" />
+      </div>
+      <h1 className="text-lg font-semibold text-foreground">Sign-up isn&apos;t available here</h1>
+      <p className="text-sm text-muted-foreground">
+        {brand ? (
+          <>
+            Please contact <span className="font-semibold text-foreground">{brand}</span> to open your account.
+          </>
+        ) : (
+          "Please contact your broker to open your account."
+        )}
+      </p>
+      <Link href="/login" className="inline-block text-sm font-semibold text-mp-primary hover:text-mp-primary/80">
+        Already have an account? Log in
+      </Link>
+    </div>
   );
 }
 

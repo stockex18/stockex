@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { TrendingUp } from "lucide-react";
-import { useBranding } from "@/lib/branding-context";
+import { useBranding, useSignupClosed } from "@/lib/branding-context";
 import { StockExLogo } from "@/components/StockExLogo";
 import { API_URL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -85,7 +85,9 @@ function AuthLayoutInner({ children }: { children: React.ReactNode }) {
   // Show the Login/Register tab bar only on those two routes; hide on
   // forgot-password / 2fa / impersonation handoff so those pages keep a
   // clean single-purpose layout.
-  const showTabs = pathname === "/login" || pathname === "/register";
+  // No tab bar at all on an owner's domain with sign-ups off: login only.
+  const signupClosed = useSignupClosed();
+  const showTabs = !signupClosed && (pathname === "/login" || pathname === "/register");
   const onRegister = pathname === "/register";
 
   if (isImpersonating) {

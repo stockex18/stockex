@@ -52,6 +52,8 @@ export type Branding = {
   signup_owner_id?: string;
   signup_owner_role?: "ADMIN" | "BROKER" | string;
   signup_owner_code?: string;
+  /** New sign-ups (Register / Try Demo) are closed for that owner (backend `SIGNUP_CLOSED_OWNER_CODES`). */
+  signup_owner_signup_disabled?: boolean;
   user_code: string;
   brand_name: string | null;
   logo_url: string | null;
@@ -398,4 +400,13 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
 
 export function useBranding(): BrandingContextValue {
   return useContext(Ctx);
+}
+
+/** True on an admin's / broker's own domain or referral link when that
+ *  owner has new sign-ups closed (client request, 23 Dec 2026): no
+ *  Register, no Try Demo, and the marketing pages go to /login. The
+ *  server refuses those sign-ups too, so this only shapes the UI. */
+export function useSignupClosed(): boolean {
+  const { branding } = useContext(Ctx);
+  return !!branding?.signup_owner_role && branding.signup_owner_signup_disabled === true;
 }

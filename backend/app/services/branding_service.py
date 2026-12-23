@@ -79,6 +79,20 @@ ORIGIN_CUSTOM_DOMAIN: Final[str] = "CUSTOM_DOMAIN"
 #: "domain feature for broker as well"). No per-broker permission switch.
 BRAND_OWNER_ROLES: Final[frozenset[UserRole]] = frozenset({UserRole.ADMIN, UserRole.BROKER})
 
+#: Admins / brokers (by `user_code`) whose own custom domain and referral code
+#: open NO new accounts: no Register, no Try Demo, the domain's home and
+#: marketing pages go to login, and the server refuses those sign-ups. They add
+#: clients themselves from the panel. Add or remove a code here and deploy.
+SIGNUP_CLOSED_OWNER_CODES: Final[frozenset[str]] = frozenset({
+    "BRK68391460",  # Rajesh — "RP Stocks", rpstocks.shop (client request, 23 Dec 2026)
+})
+
+
+def is_signup_closed(owner: User | None) -> bool:
+    """Are new sign-ups closed on this owner's domain and referral code?"""
+    code = (getattr(owner, "user_code", None) or "").strip().upper()
+    return bool(code) and code in SIGNUP_CLOSED_OWNER_CODES
+
 
 # ── Helpers ──────────────────────────────────────────────────────────
 def _ensure_enabled() -> None:
@@ -175,6 +189,8 @@ def to_branding_payload(admin: User) -> dict:
         "custom_domain": admin.custom_domain,
         "custom_domain_status": admin.custom_domain_status,
         "custom_domain_last_error": admin.custom_domain_last_error,
+        # New sign-ups closed on this owner's domain / referral code.
+        "signup_disabled": is_signup_closed(admin),
     }
 
 
@@ -284,6 +300,9 @@ async def signup_branding_payload(owner: User) -> dict:
         signup_owner_id=str(owner.id),
         signup_owner_role=getattr(owner.role, "value", owner.role),
         signup_owner_code=owner.user_code,
+        # The signup OWNER's setting, not the shown brand's: it is their
+        # domain / link the visitor is on.
+        signup_owner_signup_disabled=is_signup_closed(owner),
     )
     return out
 

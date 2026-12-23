@@ -6,6 +6,7 @@ import type { Metadata } from "next";
 // both places now — MarketingNav is no longer used anywhere.
 import { Navbar } from "@/components/landing/navbar";
 import { MarketingFooter } from "@/components/marketing/MarketingFooter";
+import { SignupClosedGuard } from "@/components/branding/SignupClosedGuard";
 
 export const metadata: Metadata = {
   title: "StockEx — Trade Equity, F&O, Commodities & IPOs on NSE, BSE & MCX",
@@ -20,11 +21,15 @@ export default function MarketingLayout({
 }) {
   // `mp-scope` activates the locked StockEx marketing palette (light
   // default + dark sections) without touching the trading app's tokens.
+  // On an owner's domain with sign-ups off, marketing pages (all
+  // Register / Try Demo buttons) go to /login instead.
   return (
-    <div className="mp-scope flex min-h-screen flex-col overflow-x-hidden bg-mp-bg text-mp-text">
-      <Navbar />
-      <main className="flex-1">{children}</main>
-      <MarketingFooter />
-    </div>
+    <SignupClosedGuard>
+      <div className="mp-scope flex min-h-screen flex-col overflow-x-hidden bg-mp-bg text-mp-text">
+        <Navbar />
+        <main className="flex-1">{children}</main>
+        <MarketingFooter />
+      </div>
+    </SignupClosedGuard>
   );
 }

@@ -17,6 +17,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import "./start.css";
 import { StartLanding } from "@/components/start/StartLanding";
+import { SignupClosedGuard } from "@/components/branding/SignupClosedGuard";
 
 // Google Ads tag (Digital Marketing). Loaded on /start only, not site-wide:
 // this is where the paid ads land, and the trading app stays untracked.
@@ -51,7 +52,10 @@ export default function StartPage() {
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());`}
       </Script>
-      <StartLanding />
+      {/* An owner's domain with sign-ups off sends this to /login. */}
+      <SignupClosedGuard>
+        <StartLanding />
+      </SignupClosedGuard>
     </>
   );
 }
