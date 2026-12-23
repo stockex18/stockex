@@ -55,6 +55,16 @@ async def change_my_broker(payload: dict, user: CurrentUser):
     only; existing wallet/positions/settlements are untouched."""
     from app.services import broker_search_service
 
+    # Clients of an owner with sign-ups closed (Rajesh) stay with them: the
+    # owner adds and manages them from the panel (client request, 23 Dec 2026).
+    locked_by = await branding_service.broker_switch_locked_by(user)
+    if locked_by is not None:
+        name = locked_by.brand_name or locked_by.full_name or locked_by.user_code
+        raise HTTPException(
+            status_code=403,
+            detail=f"Your broker can't be changed here. Please contact {name}.",
+        )
+
     broker = await broker_search_service.resolve_active_visible_broker(str(payload.get("broker_id") or ""))
     if broker is None:
         raise HTTPException(status_code=400, detail="Please choose a valid broker.")
@@ -182,6 +192,7 @@ async def _me_out(user) -> UserMeOut:
                 "pincode": getattr(b, "pincode", None),
                 "brand_name": getattr(b, "broker_brand_name", None),
             }
+    out.can_change_broker = await branding_service.broker_switch_locked_by(user) is None
     return out
 
 
