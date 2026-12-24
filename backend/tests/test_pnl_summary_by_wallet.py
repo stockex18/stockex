@@ -29,12 +29,14 @@ class _Query:
         return self._rows
 
 
-def _trade(segment: str, pnl_inr: float, charges: float, executed_at: datetime):
+def _trade(segment: str, pnl_inr: float | None, charges: float, executed_at: datetime, brokerage=0):
+    # A closing fill's pnl_inr already has its OWN brokerage taken off (as the
+    # matching engine writes it); an opening fill has pnl_inr None.
     return Ns(
         instrument=Ns(segment=segment),
-        pnl_inr=str(pnl_inr),
+        pnl_inr=None if pnl_inr is None else str(pnl_inr),
         total_charges=str(charges),
-        brokerage="0",
+        brokerage=str(brokerage),
         executed_at=executed_at,
     )
 
@@ -62,6 +64,10 @@ def fake_db(monkeypatch):
         _trade("MCX_FUTURE", 500, 20, now),
         _trade("CRYPTO_SPOT", -300, 0, now),
         _trade("FOREX", 150, 5, now),
+        # MCX round trip with brokerage on both legs: open 40, close 40.
+        # Raw realised 1000 → pnl_inr 960 (close brokerage off); net 920.
+        _trade("MCX_FUTURE", None, 40, now, brokerage=40),
+        _trade("MCX_FUTURE", 960, 40, now, brokerage=40),
         # last week only
         _trade("MCX_FUTURE", -400, 0, last_week),
     ]
@@ -110,8 +116,9 @@ async def test_each_wallet_gets_its_own_pnl(fake_db):
     assert by["NSE_BSE"]["today_realised"] == 740
     assert by["NSE_BSE"]["open_unrealised"] == 100
     assert by["NSE_BSE"]["today_pnl"] == 840
-    # MCX: 500 - 20 today; last week's -400 stays out of today
-    assert by["MCX"]["today_pnl"] == 480
+    # MCX: 500 - 20, plus the round trip's 1000 - 40 - 40 = 920 (BOTH legs'
+    # brokerage off, each once); last week's -400 stays out of today
+    assert by["MCX"]["today_pnl"] == 1400
     assert by["MCX"]["last_week_pnl"] == -400
     # Crypto: -300 realised, +2 open
     assert by["CRYPTO"]["today_pnl"] == -298

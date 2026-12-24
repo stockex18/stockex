@@ -23,11 +23,14 @@ NOW = datetime(2026, 11, 17, 6, 0, tzinfo=UTC)
 
 
 def _trade(symbol, segment, action, qty, value, charges, *, pnl_inr=None, superseded=False):
+    # As the matching engine writes it: every charge here is brokerage, and a
+    # closing fill's pnl_inr already has ITS OWN brokerage taken off.
     return Ns(
         instrument=Ns(symbol=symbol, segment=segment),
         action=Ns(value=action),
         quantity=qty,
         value=str(value),
+        brokerage=str(charges),
         total_charges=str(charges),
         pnl_inr=None if pnl_inr is None else str(pnl_inr),
         superseded_by_reopen=superseded,
@@ -99,12 +102,15 @@ async def test_each_category_gets_its_total(fake_trades):
 
     assert list(by) == ["NSE_BSE", "MCX", "CRYPTO", "FOREX"]
     assert by["NSE_BSE"]["label"] == "NSE / BSE"
-    assert by["NSE_BSE"]["pnl"] == 3420  # 4920 - 1500
+    # NIFTY: gross 4960 (4920 + its close brokerage 40) − open 40 − close 40
+    # = 4880; AXISBANK: gross −1480 − 20 = −1500.
+    assert by["NSE_BSE"]["pnl"] == 3380
     assert by["NSE_BSE"]["trades"] == 3
     assert by["NSE_BSE"]["symbols"] == 2
     assert by["NSE_BSE"]["charges"] == 100
-    assert by["NSE_BSE"]["gross_pnl"] == 3520
-    assert by["MCX"]["pnl"] == -1060  # the reopened close is not counted
+    assert by["NSE_BSE"]["gross_pnl"] == 3480
+    # gross −1030 − open 30 − close 30; the reopened close is not counted
+    assert by["MCX"]["pnl"] == -1090
     assert by["MCX"]["trades"] == 2
     assert by["CRYPTO"]["pnl"] == 12.5
     # A category with no trades is still listed, at zero.
@@ -138,6 +144,21 @@ async def test_categories_add_up_to_the_totals(fake_trades):
     assert round(sum(c["charges"] for c in cats), 2) == d["total_charges"]
     assert round(sum(c["buy_value"] for c in cats), 2) == d["total_buy_value"]
     assert round(sum(c["sell_value"] for c in cats), 2) == d["total_sell_value"]
+
+
+async def test_net_takes_off_opening_brokerage_too(fake_trades):
+    """NET P&L = gross − ALL charges, opening legs included. Summing pnl_inr
+    alone (net of the closing leg only) made the report show a smaller loss
+    than the admin Accounts page, and a Gross too high by the opening
+    brokerage. Gross must be the raw realised P&L before any charge."""
+    d = await _payload()
+    # Raw realised: NIFTY 4960, AXISBANK −1480, SILVERMIC −1030, BTCUSD 12.5
+    assert d["total_realized"] == 2462.5
+    assert d["total_charges"] == 160
+    assert d["net_pnl"] == 2302.5
+    assert d["net_pnl"] == round(d["total_realized"] - d["total_charges"], 2)
+    nifty = next(r for r in d["by_symbol"] if r["symbol"] == "NIFTY26NOVFUT")
+    assert nifty["pnl"] == 4880
 
 
 async def test_pdf_has_the_category_table(fake_trades):

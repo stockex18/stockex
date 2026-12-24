@@ -2290,19 +2290,23 @@ async def positions_pnl_summary(user: CurrentUser):
         rng: dict[str, Any] = {"$gte": window_start}
         if window_end is not None:
             rng["$lt"] = window_end
+        # pnl_inr is net of the CLOSING fill's own brokerage only. Net = raw
+        # realised (pnl_inr + that brokerage added back) − every charge of
+        # every fill in the window, opening legs included. The old
+        # `pnl_inr − total_charges` on closing fills took the closing
+        # brokerage off twice and the opening brokerage never.
         trades = await Trade.find(
             {
                 "user_id": user.id,
                 "executed_at": rng,
-                "pnl_inr": {"$ne": None},
                 "price": {"$gt": 0},
             }
         ).to_list()
         by_kind = _empty_by_kind()
         for t in trades:
-            net = float(str(t.pnl_inr)) - float(
-                str(getattr(t, "total_charges", None) or t.brokerage or 0)
-            )
+            net = -float(str(getattr(t, "total_charges", None) or t.brokerage or 0))
+            if t.pnl_inr is not None:
+                net += float(str(t.pnl_inr)) + float(str(t.brokerage or 0))
             by_kind[wallet_kind_for_segment(t.instrument.segment)] += net
         return sum(by_kind.values()), by_kind
 
