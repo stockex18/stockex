@@ -196,11 +196,23 @@ async def update_segment(
         # switch with a clear popup rather than silently clamping it.
         from app.services import settings_snapshot
 
-        own_eff = await settings_snapshot._resolve_effective_segment(source_user=admin, segment_name=seg.name)
-        mode_err = svc.margin_mode_lock_violation(patch, own_eff or {})
+        # A broker's parent keeps what they set for the broker in a separate row
+        # (ParentBrokerSegmentSetting). When one exists it is both the mode lock
+        # and the bound; the broker's own row is theirs to change within it.
+        parent_set = None
+        if admin.role == UserRole.BROKER:
+            parent_set = await svc.get_parent_broker_segment_setting(admin.id, seg.name)
+        if parent_set is not None:
+            parent_eff = await svc.resolve_broker_bound(admin, seg.name)
+            lock_ref = parent_eff
+        else:
+            lock_ref = await settings_snapshot._resolve_effective_segment(
+                source_user=admin, segment_name=seg.name
+            )
+            parent_eff = await svc.resolve_parent_effective_segment(admin, seg.name)
+        mode_err = svc.margin_mode_lock_violation(patch, lock_ref or {})
         if mode_err:
             raise HTTPException(status_code=400, detail=mode_err)
-        parent_eff = await svc.resolve_parent_effective_segment(admin, seg.name)
         if parent_eff:
             _clamped, _clamp_notes = svc.clamp_child_patch(patch, parent_eff)
             # The super-admin's tier is the CEILING/FLOOR. If the admin tries to
@@ -280,10 +292,15 @@ async def list_broker_segments(broker_id: str, admin: CurrentAdmin):
 
     target = await assert_broker_in_scope(admin, broker_id)
     rows = await svc.list_segments()
-    overs = await svc.list_broker_segment_overrides(target.id)
-    by_name = {o.segment_name: o for o in overs}
+    # What the parent set for this broker — never the broker's own page. A
+    # segment the parent has not saved since the split shows the shared row.
+    parent_set = {o.segment_name: o for o in await svc.list_parent_broker_segment_settings(target.id)}
+    legacy = {o.segment_name: o for o in await svc.list_broker_segment_overrides(target.id)}
     return APIResponse(
-        data=[_merge_with_override(r, by_name.get(r.name), "BROKER") for r in rows]
+        data=[
+            _merge_with_override(r, parent_set.get(r.name) or legacy.get(r.name), "BROKER")
+            for r in rows
+        ]
     )
 
 
@@ -306,9 +323,19 @@ async def update_broker_segment(broker_id: str, segment_id: str, payload: dict, 
     # No-op for the super-admin, who is the top of the chain.
     svc.strip_premium_fields(admin, patch)
     await svc.assert_within_own_ceiling(admin, seg.name, patch)
-    over = await svc.upsert_broker_segment_override(target.id, seg.name, patch)
-    merged = _merge_with_override(seg, over, "BROKER")
+    # Saved apart from the broker's own page, so the broker editing what their
+    # clients get never overwrites what the parent set here (and vice versa).
+    row = await svc.upsert_parent_broker_segment_setting(target.id, seg.name, patch)
+    # The overnight premium is the super-admin's alone and the broker cannot
+    # set it, so it still has to reach the broker's clients through their row.
+    premium = {f: patch[f] for f in svc.PREMIUM_FIELDS if f in patch}
+    if premium:
+        await svc.upsert_broker_segment_override(target.id, seg.name, premium)
+    merged = _merge_with_override(seg, row, "BROKER")
     await svc.snapshot_fixed_brokerage_rate(target, seg.name, merged)
+    # Bring the broker's own settings back inside a tightened bound.
+    bound = await svc.resolve_broker_bound(target, seg.name)
+    await svc.fit_broker_own_row_to_bound(target.id, seg.name, bound)
     return APIResponse(data=merged)
 
 

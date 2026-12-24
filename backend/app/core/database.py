@@ -73,6 +73,7 @@ def _document_models() -> list[type["Document"]]:
         BrokerSegmentOverride,
         NettingScriptOverride,
         NettingSegment,
+        ParentBrokerSegmentSetting,
         RiskSettings,
         SubAdminRiskSettings,
         SubAdminSegmentOverride,
@@ -144,6 +145,7 @@ def _document_models() -> list[type["Document"]]:
         SubAdminSegmentOverride,
         SuperAdminSegmentOverride,
         BrokerSegmentOverride,
+        ParentBrokerSegmentSetting,
         UserSegmentOverride,
         PremiumRule,
         # Marketing

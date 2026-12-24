@@ -536,3 +536,27 @@ class BrokerSegmentOverride(TimestampMixin, NettingFieldsBase):
                 unique=True,
             ),
         ]
+
+
+class ParentBrokerSegmentSetting(TimestampMixin, NettingFieldsBase):
+    """What a broker's PARENT (super-admin, admin, or parent broker) set for
+    that broker in the per-broker "Segment settings · <broker>" editor.
+
+    Kept apart from `BrokerSegmentOverride`, which is the broker's OWN page
+    (what its clients get). Both used to be one row, so a broker saving their
+    own page overwrote what the parent had set for them. This row is the
+    broker's bound: their own saves are checked against it, and it is never
+    written by the broker themselves. It does not feed the client resolver.
+    """
+
+    broker_id: PydanticObjectId
+    segment_name: str
+
+    class Settings:
+        name = "parent_broker_segment_settings"
+        indexes = [
+            IndexModel(
+                [("broker_id", ASCENDING), ("segment_name", ASCENDING)],
+                unique=True,
+            ),
+        ]

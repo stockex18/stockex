@@ -24,6 +24,7 @@ from app.models.netting import (
     NettingFieldsRequired,
     NettingScriptOverride,
     NettingSegment,
+    ParentBrokerSegmentSetting,
     RiskSettings,
     RiskSettingsBase,
     RiskSettingsRequired,
@@ -2231,6 +2232,118 @@ async def delete_broker_segment_override(
         BrokerSegmentOverride.segment_name == segment_name,
     ).delete()
     await _invalidate_broker_pool_netting_cache(bid)
+
+
+# ── What a broker's PARENT set for it (kept apart from the broker's own page) ──
+# The per-broker editor ("Segment settings · <broker>") and the broker's own
+# Segment Settings page used to share one BrokerSegmentOverride row, so the
+# broker saving their own page overwrote what the parent had set for them.
+# The parent's values now live in ParentBrokerSegmentSetting. A broker with no
+# such row yet (never saved by the parent since this split) falls back to the
+# old behaviour: the editor shows the shared row and the bound is the parent
+# tier's own settings.
+async def list_parent_broker_segment_settings(
+    broker_id: str | PydanticObjectId,
+) -> list[ParentBrokerSegmentSetting]:
+    return await ParentBrokerSegmentSetting.find(
+        ParentBrokerSegmentSetting.broker_id == PydanticObjectId(broker_id)
+    ).to_list()
+
+
+async def get_parent_broker_segment_setting(
+    broker_id: str | PydanticObjectId, segment_name: str
+) -> ParentBrokerSegmentSetting | None:
+    return await ParentBrokerSegmentSetting.find_one(
+        ParentBrokerSegmentSetting.broker_id == PydanticObjectId(broker_id),
+        ParentBrokerSegmentSetting.segment_name == segment_name,
+    )
+
+
+async def upsert_parent_broker_segment_setting(
+    broker_id: str | PydanticObjectId,
+    segment_name: str,
+    patch: dict[str, Any],
+) -> ParentBrokerSegmentSetting:
+    """Save what the parent set for this broker. The first save for a segment
+    starts from the broker's current shared row, so fields the editor did not
+    send keep the values the parent saw on screen."""
+    bid = PydanticObjectId(broker_id)
+    row = await get_parent_broker_segment_setting(bid, segment_name)
+    if row is None:
+        row = ParentBrokerSegmentSetting(broker_id=bid, segment_name=segment_name)
+        legacy = await get_broker_segment_override(bid, segment_name)
+        if legacy is not None:
+            for f in NETTING_FIELDS:
+                v = getattr(legacy, f, None)
+                if v is not None:
+                    setattr(row, f, v)
+    for k, v in patch.items():
+        if k in NETTING_FIELDS:
+            setattr(row, k, v)
+    await row.save()
+    return row
+
+
+def _row_values(row) -> dict[str, Any]:
+    if row is None:
+        return {}
+    return {f: getattr(row, f, None) for f in NETTING_FIELDS if getattr(row, f, None) is not None}
+
+
+async def resolve_broker_bound(broker, segment_name: str) -> dict[str, Any]:
+    """The bound a broker's own Segment Settings save must stay within: the
+    parent tier's effective settings with what the parent set for THIS broker
+    on top. Without a parent row it is just the parent tier (old behaviour)."""
+    bound = dict(await resolve_parent_effective_segment(broker, segment_name) or {})
+    row = await get_parent_broker_segment_setting(broker.id, segment_name)
+    bound.update(_row_values(row))
+    return bound
+
+
+# Margin numbers only compare within one mode; which numbers follow which mode.
+_MODE_GROUPS: dict[str, tuple[str, ...]] = {
+    "marginCalcMode": ("intradayMargin", "overnightMargin", "expiryDayIntradayMargin"),
+    "optionBuyMarginCalcMode": ("optionBuyIntraday", "optionBuyOvernight", "expiryDayOptionBuyMargin"),
+    "optionSellMarginCalcMode": ("optionSellIntraday", "optionSellOvernight", "expiryDayOptionSellMargin"),
+}
+
+
+async def fit_broker_own_row_to_bound(
+    broker_id: str | PydanticObjectId, segment_name: str, bound: dict[str, Any]
+) -> list[str]:
+    """After the parent changes what they set for a broker, bring the broker's
+    OWN row inside it: only values that now break the bound change (a limit
+    above the parent's, a switch the parent turned off, a margin mode the
+    parent locked to another one). Everything else the broker set is left as
+    it is. Brokerage is never changed here — a parent save must not silently
+    change what the broker's clients pay; the floor is enforced on the
+    broker's own next save instead. Returns the clamp notes that were applied."""
+    bid = PydanticObjectId(broker_id)
+    own = await get_broker_segment_override(bid, segment_name)
+    if own is None:
+        return []
+    values = _row_values(own)
+    changes: dict[str, Any] = {}
+    for mode_key, fields in _MODE_GROUPS.items():
+        want, locked = values.get(mode_key), bound.get(mode_key)
+        if want is not None and locked is not None and str(want) != str(locked):
+            changes[mode_key] = locked
+            for f in fields:
+                if bound.get(f) is not None:
+                    changes[f] = bound[f]
+    values.update(changes)
+    clamped, notes = clamp_child_patch(values, bound)
+    for k, v in clamped.items():
+        if k not in _BROKERAGE_FIELDS and values.get(k) != v:
+            changes[k] = v
+    notes = [n for n in notes if n.split(":", 1)[0] not in _BROKERAGE_FIELDS]
+    if not changes:
+        return []
+    for k, v in changes.items():
+        setattr(own, k, v)
+    await own.save()
+    await _invalidate_broker_pool_netting_cache(bid)
+    return notes
 
 
 async def _invalidate_broker_pool_netting_cache(broker_id: PydanticObjectId) -> None:
