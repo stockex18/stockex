@@ -119,7 +119,8 @@ async def _user(code, *, demo=False, broker=None):
 
 
 async def _trade(
-    user, sec, *, side="BUY", qty=75, contract="NIFTY24000CE", reason=None, placed_from="WEB", no_order=False
+    user, sec, *, side="BUY", qty=75, contract="NIFTY24000CE", reason=None, placed_from="WEB",
+    no_order=False, squareoff=None,
 ):
     n = next(_seq)
     inst = InstrumentRef(
@@ -138,7 +139,7 @@ async def _trade(
             quantity=qty,
             placed_by=user.id,
             placed_from=placed_from,
-            is_squareoff=reason is not None,
+            is_squareoff=(reason is not None) if squareoff is None else squareoff,
             close_reason=reason,
         )
         await o.insert()
@@ -220,9 +221,28 @@ async def test_demo_and_system_closes_are_left_out(db):
 
 async def test_stop_loss_hit_counts_as_the_clients_own(db):
     a, b = await _user("A"), await _user("B")
-    await _trade(a, 0, side="SELL", reason="SL_HIT")
+    # The risk enforcer fires it, but the level was the client's.
+    await _trade(a, 0, side="SELL", reason="SL_HIT", placed_from="RISK_ENFORCER")
     await _trade(b, 30, side="SELL")
     assert await _start_and_scan() == 1
+
+
+async def test_the_exit_button_counts_as_the_clients_own(db):
+    # The website's Exit sends a square-off from WEB with no stamped reason;
+    # the Orders monitor reads that as "AUTO". On 24 Dec 2026 that was most
+    # of the real closes, and leaving them out hid real matches.
+    a, b = await _user("A"), await _user("B")
+    await _trade(a, 0, side="SELL", squareoff=True)
+    await _trade(b, 1, side="SELL", squareoff=True)
+    assert await _start_and_scan() == 1
+
+
+async def test_carry_square_off_and_kill_switch_are_left_out(db):
+    a, b, c = await _user("A"), await _user("B"), await _user("C")
+    await _trade(a, 0, side="SELL", squareoff=True, placed_from="INTRADAY_ROLLOVER")
+    await _trade(b, 1, side="SELL", squareoff=True, placed_from="ADMIN_KILL_SWITCH")
+    await _trade(c, 2, side="SELL", squareoff=True, placed_from="OVERNIGHT_DISABLED_CLOSE")
+    assert await _start_and_scan() == 0
 
 
 async def test_trades_before_launch_are_not_scanned(db):

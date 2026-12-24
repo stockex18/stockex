@@ -16,11 +16,12 @@ Added at the client's request (Dec 2026). Rules agreed with the client:
                       or admin. Demo accounts are left out.
   * From when         new trades only: the first scan starts at "now".
 
-Only trades the CLIENT decided count: their own orders, plus stop-loss /
-target hits on levels they set. System closes — stop-outs, the end-of-day
-carry square-off, admin force-closes, orders an admin placed on a client's
-behalf, and expiry settlements (no order at all) — close many accounts at the
-same instant by design, and would flood the page with matches nobody made.
+Only trades the CLIENT decided count: their own orders (including the Exit
+button, which sends a square-off from WEB), plus stop-loss / target hits on
+levels they set. System closes — stop-outs, the end-of-day carry square-off,
+admin force-closes / kill switch, orders an admin placed on a client's behalf,
+and expiry settlements (no order at all) — close many accounts at the same
+instant by design, and would flood the page with matches nobody made.
 
 How it runs (leader worker only, every SCAN_INTERVAL_SEC):
 
@@ -55,7 +56,7 @@ from bson import Decimal128
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-from app.models.order import Order, order_reason_code
+from app.models.order import Order
 from app.models.platform_setting import PlatformSetting, SettingType
 from app.models.trade import Trade
 from app.models.trade_match import MatchLeg, MatchSeverity, MatchStatus, TradeMatchAlert
@@ -86,8 +87,34 @@ DEFAULT_RULES: dict[str, Any] = {
     "opposite_side": True,
 }
 
-#: Reason codes (see `order_reason_code`) of orders the client decided.
-_CLIENT_REASONS = {"USER", "SL_HIT", "TP_HIT"}
+#: `Order.placed_from` of the system's own close paths and of admins acting on
+#: a client's account. Anything else (WEB / MOBILE / API) is the client.
+_SYSTEM_SOURCES = {
+    "ADMIN",
+    "ADMIN_KILL_SWITCH",
+    "RISK_ENFORCER",
+    "INTRADAY_ROLLOVER",
+    "OVERNIGHT_DISABLED_CLOSE",
+}
+#: Stamped system reasons. NOT "AUTO" derived by `order_reason_code`: the
+#: client's own Exit button sends `is_squareoff` from WEB, which that helper
+#: reads as AUTO — on 24 Dec 2026 that was 105 of a week's 240 real trades.
+_SYSTEM_REASONS = {"STOP_OUT", "AUTO", "ADMIN_CLOSE"}
+#: A stop-loss / target the client set fires through the risk enforcer, but
+#: the level was the client's choice, so it counts.
+_CLIENT_LEVELS = {"SL_HIT", "TP_HIT"}
+
+
+def client_decided(order: Any) -> bool:
+    """Did the client decide this order (not a system or admin close)?"""
+    if order is None or getattr(order, "is_demo", False):
+        return False
+    reason = str(getattr(order, "close_reason", None) or "").upper()
+    if reason in _CLIENT_LEVELS:
+        return True
+    if reason in _SYSTEM_REASONS:
+        return False
+    return str(getattr(order, "placed_from", "") or "").upper() not in _SYSTEM_SOURCES
 
 
 # ── Rules ──────────────────────────────────────────────────────────────
@@ -238,14 +265,9 @@ async def _client_decided(trades: list[Trade]) -> set[PydanticObjectId]:
         o.id: o
         for o in await Order.find({"_id": {"$in": order_ids}}).to_list()
     }
-    ok: set[PydanticObjectId] = set()
-    for t in trades:
-        o = orders.get(t.order_id) if t.order_id else None
-        if o is None or getattr(o, "is_demo", False):
-            continue
-        if order_reason_code(o) in _CLIENT_REASONS:
-            ok.add(t.id)
-    return ok
+    return {
+        t.id for t in trades if client_decided(orders.get(t.order_id) if t.order_id else None)
+    }
 
 
 def _price_positive(t: Trade) -> bool:
