@@ -55,6 +55,7 @@ from app.models.netting import (
     BrokerSegmentOverride,
     NettingFieldsBase,
     NettingSegment,
+    ParentBrokerSegmentSetting,
     RiskSettings,
     RiskSettingsBase,
     SubAdminRiskSettings,
@@ -214,6 +215,19 @@ async def _upsert_broker_segment(
         **{k: fields.get(k) for k in _SEGMENT_FIELDS},
     )
     await row.insert()
+    # The same starting values are what the parent set for this broker. Kept
+    # in their own row so the broker's later edits to their own page never
+    # change it (see ParentBrokerSegmentSetting).
+    have_parent = await ParentBrokerSegmentSetting.find_one(
+        ParentBrokerSegmentSetting.broker_id == broker_id,
+        ParentBrokerSegmentSetting.segment_name == segment_name,
+    )
+    if have_parent is None:
+        await ParentBrokerSegmentSetting(
+            broker_id=broker_id,
+            segment_name=segment_name,
+            **{k: fields.get(k) for k in _SEGMENT_FIELDS},
+        ).insert()
 
 
 async def _upsert_sub_admin_risk(
