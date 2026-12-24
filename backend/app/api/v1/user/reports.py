@@ -33,9 +33,9 @@ async def _pnl_payload(user, from_date: datetime | None, to_date: datetime | Non
     total_buy = 0.0
     total_sell = 0.0
     total_charges = 0.0
-    # Canonical realised P&L = Σ Trade.pnl_inr — the matching engine sets it on
+    # Realised P&L comes from Trade.pnl_inr — the matching engine sets it on
     # CLOSING fills only, already FIFO quantity-matched against the opening
-    # fills and net of brokerage. The OLD formula (Σ sell_value − Σ buy_value)
+    # fills and net of that fill's own brokerage. The OLD formula (Σ sell_value − Σ buy_value)
     # was WRONG whenever buy_qty ≠ sell_qty (open / partially-open / reopened
     # positions): the unmatched opening leg's WHOLE notional surfaced as a
     # phantom loss. CL29519361 SENSEX (1240 bought / 1040 sold) read −🪙1.55 Cr
@@ -101,17 +101,23 @@ async def _pnl_payload(user, from_date: datetime | None, to_date: datetime | Non
             cat["sell_value"] += v
             total_sell += v
         agg["charges"] += c
+        # NET P&L = gross realised − EVERY charge in the window (opening and
+        # closing legs). Trade.pnl_inr only has the CLOSING leg's brokerage
+        # taken off, so summing it alone left the opening-leg brokerage out:
+        # the report showed a smaller loss than the admin Accounts page and
+        # its "Gross" came out too high by that same amount. Back the closing
+        # brokerage out to get the raw gross, then subtract all charges.
+        net_delta = -c
         if tr.pnl_inr is not None:
-            p = float(str(tr.pnl_inr))
-            agg["realized_net"] += p
-            cat["pnl"] += p
-            total_realized_net += p
-        # Per-symbol NET P&L = canonical realised (net of brokerage).
+            net_delta += float(str(tr.pnl_inr)) + float(str(getattr(tr, "brokerage", None) or 0))
+        agg["realized_net"] += net_delta
+        cat["pnl"] += net_delta
+        total_realized_net += net_delta
         agg["pnl"] = round(agg["realized_net"], 2)
 
-    net = round(total_realized_net, 2)                  # NET P&L (after brokerage)
+    net = round(total_realized_net, 2)                  # NET P&L (after all charges)
     charges = round(total_charges, 2)
-    realized = round(total_realized_net + charges, 2)   # GROSS P&L (before brokerage)
+    realized = round(total_realized_net + charges, 2)   # GROSS P&L (before charges)
     by_symbol_rows = list(by_symbol.values())
     # Per-category totals, in wallet order. NET P&L is the same Σ pnl_inr as the
     # symbol rows, so the categories always add up to the report's totals.
