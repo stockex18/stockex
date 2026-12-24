@@ -217,6 +217,34 @@ export function AdminWsBridge() {
               });
             }
             break;
+          case "trade_match": {
+            // Different clients traded the same contract within the window and
+            // at a similar size. One event per scan, not per pair; no client
+            // details on the wire (the page fetches those). Super admin only.
+            if (!isSuperAdmin(admin)) break;
+            qc.invalidateQueries({ queryKey: ["trade-matches"] });
+            if (notificationsEnabled()) {
+              const n = Number(msg.count) || 1;
+              const high = Number(msg.high) || 0;
+              const title = high > 0 ? "🚨 Trade match — opposite sides" : "⚠️ Trade match";
+              const body =
+                n > 1 ? `${n} new alerts${high ? ` (${high} high)` : ""}` : String(msg.symbol || "");
+              toast.error(title, {
+                description: body || undefined,
+                duration: 12000,
+                action: {
+                  label: "View",
+                  onClick: () => routerRef.current.push("/trade-matches"),
+                },
+              });
+              playNotifyPing();
+              showNativeNotification(title, body, {
+                tag: `trade-match-${Date.now()}`,
+                onClick: () => routerRef.current.push("/trade-matches"),
+              });
+            }
+            break;
+          }
           case "price_mismatch":
             // Zerodha vs Fyers mismatch on a market order. Every admin socket
             // gets admin:events, so only the super admin reacts; the payload
