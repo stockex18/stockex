@@ -2418,9 +2418,13 @@ async def positions_pnl_summary(
         # off the card too: settlement is tracked on Wallet, not Trade,
         # so dropping zero-priced trades from the realised sum is the
         # only filter needed here.
-        # Trade.pnl_inr is already NET of closing brokerage — matching_engine
-        # stores pnl_inr_dec = raw_realized - brokerage. Do NOT subtract
-        # total_charges again (that double-counts brokerage).
+        # Trade.pnl_inr is net of the CLOSING fill's own brokerage only —
+        # matching_engine stores pnl_inr_dec = raw_realized - brokerage. The
+        # OPENING fill's brokerage is on a trade with no pnl_inr, so summing
+        # pnl_inr alone left it out and the card showed a smaller loss than
+        # the Accounts page. Net = raw realised (pnl_inr + its own brokerage
+        # added back) − every charge of every fill in the window, opening
+        # legs included — the same rule as the user's Reports > P&L.
         #
         # REOPEN / DELETE handling — `superseded_by_reopen`:
         # When an admin reopens or deletes a closed position, every fill of the
@@ -2437,7 +2441,6 @@ async def positions_pnl_summary(
         # every page now agrees. The reopen/delete WALLET reversal is untouched.
         query: dict[str, Any] = {
             "executed_at": rng,
-            "pnl_inr": {"$ne": None},
             "price": {"$gt": 0},
             "superseded_by_reopen": {"$ne": True},
         }
@@ -2451,7 +2454,11 @@ async def positions_pnl_summary(
         if uid_clause:
             query["user_id"] = uid_clause
         trades = await Trade.find(query).to_list()
-        gross = sum(float(str(t.pnl_inr)) for t in trades if t.pnl_inr is not None)
+        gross = 0.0
+        for t in trades:
+            gross -= float(str(getattr(t, "total_charges", None) or t.brokerage or 0))
+            if t.pnl_inr is not None:
+                gross += float(str(t.pnl_inr)) + float(str(t.brokerage or 0))
 
         from app.models.transaction import (  # noqa: PLC0415
             WalletTransaction as _WT,
