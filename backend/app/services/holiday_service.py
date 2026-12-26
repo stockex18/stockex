@@ -30,6 +30,31 @@ _NSE_PREFIXES = ("NSE", "BSE", "NFO", "BFO")
 _CACHE_TTL_SEC = 60.0
 _cache: dict[tuple[str, str], tuple[float, bool]] = {}
 
+# NSE's fixed-date holidays: closed every year on the same calendar date, so
+# they count even when nobody added them to the calendar. On 25 Dec 2026 the
+# calendar was empty and Christmas ran as a full session — "Square off all"
+# filled NSE futures at 24 Dec's frozen price. Moving holidays (Holi, Diwali,
+# Eid …) still have to be entered. MCX is left to the calendar: it often keeps
+# its evening session on these days.
+FIXED_NSE_HOLIDAYS: dict[tuple[int, int], str] = {
+    (1, 26): "Republic Day",
+    (5, 1): "Maharashtra Day",
+    (8, 15): "Independence Day",
+    (10, 2): "Gandhi Jayanti",
+    (12, 25): "Christmas",
+}
+
+#: How far ahead the calendar should reach. NSE has ~15 full-day holidays a
+#: year, so a window this long with none in it means it was never filled in.
+COVERAGE_WINDOW_DAYS = 120
+
+
+def fixed_holiday_name(exchange: str | None, d: date) -> str | None:
+    """The built-in holiday on `d` for `exchange`, or None."""
+    if exchange != "NSE":
+        return None
+    return FIXED_NSE_HOLIDAYS.get((d.month, d.day))
+
 
 def clear_cache() -> None:
     """Called by the admin holiday endpoints so the edit lands at once in the
@@ -52,10 +77,14 @@ def exchange_for_segment(segment: str | None) -> str | None:
 
 
 async def is_market_holiday(exchange: str | None, d: date | None = None) -> bool:
-    """True when `exchange` has a FULL-day holiday on `d` (default: today IST).
+    """True when `exchange` has a FULL-day holiday on `d` (default: today IST):
+    a full-day row on the calendar, or one of NSE's fixed-date holidays
+    (`FIXED_NSE_HOLIDAYS`) unless the calendar sets a special session that day.
 
-    Returns False for an unknown exchange, and False on any lookup error — a
-    database hiccup must not silently freeze trading for everyone.
+    Returns False for an unknown exchange, and False on any calendar lookup
+    error — a database hiccup must not silently freeze trading for everyone.
+    A fixed-date holiday stays a holiday on a lookup error: those dates are
+    never trading days.
     """
     if not exchange:
         return False
@@ -70,6 +99,12 @@ async def is_market_holiday(exchange: str | None, d: date | None = None) -> bool
     hit = _cache.get(key)
     if hit is not None and (_t.monotonic() - hit[0]) < _CACHE_TTL_SEC:
         return hit[1]
+
+    if fixed_holiday_name(exchange, d):
+        # Only a special session the admin set for that day opens it.
+        out = await special_session(exchange, d) is None
+        _cache[key] = (_t.monotonic(), out)
+        return out
 
     try:
         from app.models.holiday import TradingHoliday
@@ -100,6 +135,46 @@ async def is_market_holiday(exchange: str | None, d: date | None = None) -> bool
 async def is_segment_holiday(segment: str | None, d: date | None = None) -> bool:
     """Segment-flavoured wrapper for call sites that hold a position/instrument."""
     return await is_market_holiday(exchange_for_segment(segment), d)
+
+
+async def calendar_coverage(today: date | None = None, days: int = COVERAGE_WINDOW_DAYS) -> dict:
+    """Does the calendar reach ahead? Per exchange: full-day holidays entered
+    for the next `days` days (built-ins not counted — they are the safety net,
+    not the calendar) and the next one. `warn` when any exchange has none, so
+    the super admin is told before a holiday runs as a trading day."""
+    from app.models.holiday import TradingHoliday
+    from app.utils.time_utils import now_ist
+
+    today = today or now_ist().date()
+    lo = datetime.combine(today, time.min)
+    hi = lo + timedelta(days=days)
+    out: dict = {"window_days": days, "exchanges": {}, "warn": False}
+    for ex, names in (("NSE", ["NSE", "BSE", "NFO", "BFO"]), ("MCX", ["MCX"])):
+        rows = await TradingHoliday.find(
+            {
+                "exchange": {"$in": names},
+                "holiday_date": {"$gte": lo, "$lt": hi},
+                "is_full_day": True,
+            }
+        ).sort("holiday_date").to_list()
+        nxt = rows[0].holiday_date if rows else None
+        out["exchanges"][ex] = {
+            "upcoming": len(rows),
+            "next": nxt.date().isoformat() if isinstance(nxt, datetime) else (nxt.isoformat() if nxt else None),
+        }
+        if not rows:
+            out["warn"] = True
+    return out
+
+
+def fixed_holidays_for_year(year: int) -> list[tuple[date, str]]:
+    """The built-in NSE holidays of `year`, weekends left out (no session then)."""
+    out = []
+    for (m, dd), name in sorted(FIXED_NSE_HOLIDAYS.items()):
+        d = date(year, m, dd)
+        if d.weekday() < 5:
+            out.append((d, name))
+    return out
 
 
 # ── Special sessions (Diwali Muhurat and the like) ──────────────────────────

@@ -1660,6 +1660,13 @@ export const SettingsAPI = {
   holidays: (year?: number) => unwrap<any[]>(api.get("/admin/holidays", { params: { year } })),
   createHoliday: (body: any) => unwrap<any>(api.post("/admin/holidays", body)),
   deleteHoliday: (id: string) => unwrap<any>(api.delete(`/admin/holidays/${id}`)),
+  /** Is the calendar filled in for the coming months (super admin only)? */
+  holidayCoverage: () =>
+    unwrap<{
+      window_days: number;
+      warn: boolean;
+      exchanges: Record<"NSE" | "MCX", { upcoming: number; next: string | null }>;
+    }>(api.get("/admin/holidays/coverage")),
   audit: (params?: any) => unwrap<{ items: any[]; meta: any }>(api.get("/admin/audit/logs", { params })),
   backupList: () => unwrap<any[]>(api.get("/admin/backup/list")),
   runBackup: () => unwrap<any>(api.post("/admin/backup/run")),

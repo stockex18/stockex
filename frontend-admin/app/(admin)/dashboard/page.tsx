@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { DashboardAPI } from "@/lib/api";
 import { formatINR, formatINRCompact, formatNumber, pnlColor } from "@/lib/utils";
 import { PageHeader } from "@/components/common/PageHeader";
+import { HolidayCoverageBanner } from "@/components/admin/HolidayCoverageBanner";
 import { readDashboardSnapshot, writeDashboardSnapshot } from "@/lib/dashboardSnapshot";
 import { useAdminAuthStore } from "@/stores/authStore";
 
@@ -161,6 +162,7 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Operations dashboard" description="Live metrics, refreshing every 10 seconds." />
+      <HolidayCoverageBanner />
 
       <section data-tour="db-stats" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {cards.map((c) => {
