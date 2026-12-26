@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DataTable, type Column } from "@/components/common/DataTable";
+import { HolidayCoverageBanner } from "@/components/admin/HolidayCoverageBanner";
 
 export default function HolidaysPage() {
   const qc = useQueryClient();
@@ -52,6 +53,12 @@ export default function HolidaysPage() {
     }
   }
 
+  function addSession(r: any) {
+    // A built-in NSE holiday can only be opened by a special session that day.
+    setForm({ ...blank, holiday_date: r.holiday_date, exchange: "NSE", is_muhurat: true, description: "Special session" });
+    setAdding(true);
+  }
+
   async function remove(id: string) {
     if (!confirm("Delete this holiday?")) return;
     try {
@@ -66,7 +73,24 @@ export default function HolidaysPage() {
   const cols: Column<any>[] = [
     { key: "holiday_date", header: "Date" },
     { key: "exchange", header: "Exchange" },
-    { key: "description", header: "Description" },
+    {
+      key: "description",
+      header: "Description",
+      render: (r) =>
+        r.built_in ? (
+          <span>
+            {String(r.description || "").replace(/ \(built-in\)$/, "")}{" "}
+            <span
+              className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold uppercase text-muted-foreground"
+              title="NSE is closed on this date every year, so it applies even if not added. Add a special session to open the market that day."
+            >
+              Built-in
+            </span>
+          </span>
+        ) : (
+          r.description
+        ),
+    },
     {
       key: "session",
       header: "Trading",
@@ -85,16 +109,23 @@ export default function HolidaysPage() {
       key: "actions",
       header: "",
       align: "right",
-      render: (r) => (
-        <div className="flex justify-end gap-1">
-          <Button variant="ghost" size="icon" onClick={() => edit(r)} aria-label="Edit">
-            <Pencil className="size-4" />
-          </Button>
-          <Button variant="ghost" size="icon" onClick={() => remove(r.id)} aria-label="Delete">
-            <Trash2 className="size-4 text-destructive" />
-          </Button>
-        </div>
-      ),
+      render: (r) =>
+        r.built_in ? (
+          <div className="flex justify-end">
+            <Button variant="ghost" size="sm" onClick={() => addSession(r)}>
+              Add session
+            </Button>
+          </div>
+        ) : (
+          <div className="flex justify-end gap-1">
+            <Button variant="ghost" size="icon" onClick={() => edit(r)} aria-label="Edit">
+              <Pencil className="size-4" />
+            </Button>
+            <Button variant="ghost" size="icon" onClick={() => remove(r.id)} aria-label="Delete">
+              <Trash2 className="size-4 text-destructive" />
+            </Button>
+          </div>
+        ),
     },
   ];
 
@@ -199,6 +230,13 @@ export default function HolidaysPage() {
           </div>
         }
       />
+      <HolidayCoverageBanner showLink={false} />
+      <p className="text-xs text-muted-foreground">
+        On a full-day holiday nothing trades for that exchange: new orders, exits, pending limit / SL orders, SL / TP /
+        stop-outs, the intraday carry sweep and expiry settlement all wait. A holiday that is not on this calendar runs as
+        a normal trading day. NSE&apos;s fixed-date holidays (26 Jan, 1 May, 15 Aug, 2 Oct, 25 Dec) are built in;
+        add every other NSE and MCX holiday from the exchanges&apos; yearly lists.
+      </p>
       <DataTable columns={cols} rows={data} keyExtractor={(r) => r.id} loading={isFetching && !data} />
     </div>
   );

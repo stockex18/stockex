@@ -386,21 +386,54 @@ async def list_holidays(admin: CurrentAdmin, year: int | None = None):
     if year:
         q["holiday_date"] = {"$gte": date(year, 1, 1), "$lte": date(year, 12, 31)}
     rows = await TradingHoliday.find(q).sort("holiday_date").to_list()
-    return APIResponse(
-        data=[
-            {
-                "id": str(h.id),
-                "holiday_date": h.holiday_date.isoformat(),
-                "exchange": str(h.exchange),
-                "description": h.description,
-                "is_full_day": h.is_full_day,
-                "is_muhurat": h.is_muhurat,
-                "open_time": h.open_time,
-                "close_time": h.close_time,
-            }
-            for h in rows
-        ]
-    )
+    out = [
+        {
+            "id": str(h.id),
+            "holiday_date": h.holiday_date.isoformat(),
+            "exchange": str(h.exchange),
+            "description": h.description,
+            "is_full_day": h.is_full_day,
+            "is_muhurat": h.is_muhurat,
+            "open_time": h.open_time,
+            "close_time": h.close_time,
+            "built_in": False,
+        }
+        for h in rows
+    ]
+    # NSE's fixed-date holidays apply even when not entered (see
+    # holiday_service.FIXED_NSE_HOLIDAYS). Shown so the calendar tells the
+    # truth; read-only — a row the admin saves on that day takes its place.
+    if year:
+        nse_days = {
+            r["holiday_date"][:10]
+            for r in out
+            if r["exchange"].upper().endswith(("NSE", "BSE", "NFO", "BFO"))
+        }
+        for d, name in holiday_service.fixed_holidays_for_year(year):
+            if d.isoformat() not in nse_days:
+                out.append(
+                    {
+                        "id": f"builtin:{d.isoformat()}",
+                        "holiday_date": d.isoformat(),
+                        "exchange": "NSE",
+                        "description": f"{name} (built-in)",
+                        "is_full_day": True,
+                        "is_muhurat": False,
+                        "open_time": None,
+                        "close_time": None,
+                        "built_in": True,
+                    }
+                )
+        out.sort(key=lambda r: r["holiday_date"])
+    return APIResponse(data=out)
+
+
+@router.get("/holidays/coverage", response_model=APIResponse[dict])
+async def holidays_coverage(admin: CurrentAdmin):
+    """For the super admin's warning banner: is the calendar filled in for the
+    coming months? A holiday missing from it runs as a trading day."""
+    _require_super_admin(admin)
+    return APIResponse(data=await holiday_service.calendar_coverage())
 
 
 @router.post("/holidays", response_model=APIResponse[dict])
@@ -458,6 +491,11 @@ async def create_holiday(payload: dict, admin: CurrentAdmin):
 @router.delete("/holidays/{holiday_id}", response_model=APIResponse[dict])
 async def delete_holiday(holiday_id: str, admin: CurrentAdmin):
     _require_super_admin(admin)
+    if holiday_id.startswith("builtin:"):
+        raise HTTPException(
+            status_code=400,
+            detail="This is a fixed NSE holiday and always applies. To open the market that day, add a special session for it.",
+        )
     h = await TradingHoliday.get(PydanticObjectId(holiday_id))
     if h is None:
         raise HTTPException(status_code=404, detail="Holiday not found")
