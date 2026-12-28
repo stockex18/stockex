@@ -949,6 +949,81 @@ export const FyersAPI = {
     ),
 };
 
+/** Trade match detector: different clients, same contract, close in time and size. */
+export type TradeMatchSeverity = "HIGH" | "MEDIUM";
+export type TradeMatchStatus = "NEW" | "REVIEWED" | "DISMISSED";
+export type TradeMatchLeg = {
+  trade_id: string;
+  trade_number: string;
+  user_id: string;
+  user_code: string;
+  user_name: string;
+  /** "Broker" / "Sub-broker" / "Admin" / "Direct". */
+  owner_kind: string;
+  owner_name: string;
+  action: "BUY" | "SELL";
+  quantity: number;
+  price: number | null;
+  executed_at: string;
+  /** Seconds after the alert's first trade. */
+  offset_sec: number;
+};
+export type TradeMatchRow = {
+  id: string;
+  token: string;
+  symbol: string;
+  exchange: string;
+  segment: string;
+  severity: TradeMatchSeverity;
+  status: TradeMatchStatus;
+  client_count: number;
+  first_at: string;
+  last_at: string;
+  span_sec: number;
+  window_sec: number;
+  qty_tolerance_pct: number;
+  note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  legs: TradeMatchLeg[];
+};
+export type TradeMatchRules = {
+  enabled: boolean;
+  window_sec: number;
+  qty_tolerance_pct: number;
+  same_side: boolean;
+  opposite_side: boolean;
+};
+export type TradeMatchFilter = {
+  date_from?: string;
+  date_to?: string;
+  severity?: TradeMatchSeverity;
+  status?: TradeMatchStatus;
+  q?: string;
+};
+export const TradeMatchAPI = {
+  list: (params: TradeMatchFilter & { limit?: number; skip?: number }) =>
+    unwrap<{
+      range: { from: string; to: string };
+      counts: Record<TradeMatchSeverity | TradeMatchStatus | "ALL", number>;
+      total: number;
+      rows: TradeMatchRow[];
+    }>(api.get("/admin/trade-matches", { params })),
+  count: (since?: string) =>
+    unwrap<{ count: number }>(
+      api.get("/admin/trade-matches/count", { params: since ? { since } : {} }),
+    ),
+  review: (id: string, body: { status?: TradeMatchStatus; note?: string }) =>
+    unwrap<TradeMatchRow>(api.patch(`/admin/trade-matches/${id}`, body)),
+  rules: () => unwrap<TradeMatchRules>(api.get("/admin/trade-matches/rules")),
+  saveRules: (body: Partial<TradeMatchRules>) =>
+    unwrap<TradeMatchRules>(api.put("/admin/trade-matches/rules", body)),
+  exportExcel: (params: TradeMatchFilter) =>
+    api
+      .get("/admin/trade-matches/export", { params, responseType: "blob" })
+      .then((r) => r.data as Blob),
+};
+
 export const SaLedgerAPI = {
   // `excludeDemo`: leave demo accounts (virtual coins) out of every total.
   get: (excludeDemo = false) =>

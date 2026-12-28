@@ -813,6 +813,19 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     )
     setattr(app, "_fyers_missed_fill_task", missed_fill_task)
 
+    # Trade match detector (leader-only, 10 s): different clients trading the
+    # same contract within the window and quantity tolerance → super-admin
+    # alert. Report-only; Mongo-only, so its own lock, not the feed gate.
+    from app.services.trade_match_service import trade_match_loop
+
+    trade_match_task: _asyncio.Task = _asyncio.create_task(
+        _supervise(
+            "trade_match",
+            _leader_only("trade_match", trade_match_loop, interval_sec=10.0),
+        )
+    )
+    setattr(app, "_trade_match_task", trade_match_task)
+
     # Tracker self-heal: every 15 min, walk every UserPositionTracker row
     # and recompute it from the live Position docs. Catches any drift
     # introduced by an unexpected restart / fill retry / partial flow,
@@ -1154,6 +1167,20 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             mftask.cancel()
             try:
                 await mftask
+            except (asyncio.CancelledError, Exception):
+                pass
+    except Exception:
+        pass
+
+    # Stop the trade match detector cleanly
+    try:
+        from app.services.trade_match_service import stop_trade_match_loop
+        stop_trade_match_loop()
+        tmtask = getattr(app, "_trade_match_task", None)
+        if tmtask is not None:
+            tmtask.cancel()
+            try:
+                await tmtask
             except (asyncio.CancelledError, Exception):
                 pass
     except Exception:

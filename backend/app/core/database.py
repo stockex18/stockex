@@ -85,6 +85,7 @@ def _document_models() -> list[type["Document"]]:
     )
     from app.models.premium_rule import PremiumRule
     from app.models.trade import Trade
+    from app.models.trade_match import TradeMatchAlert
     from app.models.transaction import (
         BrokerWdRule,
         DepositRequest,
@@ -200,6 +201,7 @@ def _document_models() -> list[type["Document"]]:
         UpstoxSettings,
         FyersSettings,
         FyersPriceCheck,
+        TradeMatchAlert,
         ZerodhaSettings,
         ZerodhaAutoLogin,
         # Games (prediction/betting) — additive

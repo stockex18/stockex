@@ -45,6 +45,7 @@ import {
   Phone,
   Network,
   ShieldAlert,
+  Users2,
 } from "lucide-react";
 import { canSee, isSuperAdmin, type PermissionKey } from "@/lib/permissions";
 import { useAdminAuthStore } from "@/stores/authStore";
@@ -68,7 +69,7 @@ export type AdminNavItem = {
   brandOwnerOnly?: boolean;
   hideForSuperAdmin?: boolean;
   /** Live red count next to the label (rendered by the sidebar + drawer). */
-  badge?: "fyersMismatch";
+  badge?: "fyersMismatch" | "tradeMatch";
 };
 
 export type AdminNavGroup = { title: string; items: AdminNavItem[] };
@@ -146,6 +147,16 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         icon: ShieldAlert,
         superOnly: true,
         badge: "fyersMismatch",
+      },
+      // Different clients trading the same contract within the window and at
+      // a similar size. Report-only; the badge counts new alerts since this
+      // page was opened. Added at the client's request (Dec 2026).
+      {
+        href: "/trade-matches",
+        label: "Trade Matches",
+        icon: Users2,
+        superOnly: true,
+        badge: "tradeMatch",
       },
       { href: "/instruments", label: "Instruments", icon: ListChecks, superOnly: true },
       { href: "/zerodha", label: "Zerodha Connect", icon: Plug, superOnly: true },
