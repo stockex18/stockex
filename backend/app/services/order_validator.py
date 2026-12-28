@@ -577,7 +577,7 @@ async def validate(
     # book stands on; once most of it is consumed, what remains has to settle
     # the trades already open. So OPENING stops and EXITING does not — a user
     # must always be able to get out, and the square-off paths (risk stop-out,
-    # the 15:42 sweep, an admin flatten) run with `is_squareoff` set.
+    # the 15:47 sweep, an admin flatten) run with `is_squareoff` set.
     if not is_squareoff:
         from app.services import admin_security_service as _sec
 

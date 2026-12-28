@@ -11,21 +11,24 @@ from __future__ import annotations
 from datetime import time
 
 from app.services.position_service import ROLLOVER_DELAY_MIN, rollover_fire_after
+from app.utils.time_utils import MCX_CLOSE as PLATFORM_MCX_CLOSE
+from app.utils.time_utils import NSE_BSE_CLOSE
 
 NSE_CLOSE = time(15, 30)
 MCX_CLOSE = time(23, 30)
 
 
-def test_nse_fires_at_1542():
-    """Past the closing session's last print, not into it.
+def test_nse_carry_fires_at_1547():
+    """Client, 28 Dec 2026: carry forward at 15:47, two minutes after the
+    platform's 15:45 close — not 15:57. From 15:45 a user can no longer exit
+    by hand, so a 12-minute wait only delayed the part-close of positions
+    nobody could act on."""
+    assert time(15, 45) == NSE_BSE_CLOSE
+    assert rollover_fire_after(NSE_BSE_CLOSE, "INDIAN_EQUITY_FNO") == (15, 47)
 
-    NSE's bell is 15:30 but the closing session keeps trading — on 16 Sep the
-    last NIFTY future tick landed at 15:41:57. Sweeping at 15:41 booked two
-    BANKNIFTY 56500 legs at the 15:30 prices (549.70 / 647.45) while the
-    exchange finished at 546.05 / 658.25. Operator: "3:42 me carry forward
-    and clearing, ek min wait karna taki last sahi LTP ask bid mile."
-    """
-    assert rollover_fire_after(NSE_CLOSE, "INDIAN_EQUITY_FNO") == (15, 42)
+
+def test_mcx_carry_fires_one_minute_after_its_close():
+    assert rollover_fire_after(PLATFORM_MCX_CLOSE, "MCX") == (23, 56)
 
 
 def test_mcx_still_fires_one_minute_after_close():
@@ -38,8 +41,8 @@ def test_unknown_group_defaults_to_one_minute():
 
 
 def test_delay_carries_into_the_hour():
-    """15:55 + 12 = 16:07, never the unmatchable 15:67."""
-    assert rollover_fire_after(time(15, 55), "INDIAN_EQUITY_FNO") == (16, 7)
+    """15:59 + 2 = 16:01, never the unmatchable 15:61."""
+    assert rollover_fire_after(time(15, 59), "INDIAN_EQUITY_FNO") == (16, 1)
 
 
 def test_never_spills_past_midnight():
