@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 
@@ -66,7 +66,44 @@ _LABELS: dict[TransactionType, str] = {
     TransactionType.SETTLEMENT_OUTSTANDING_BOOKED: "Settlement booked",
     TransactionType.SETTLEMENT_OUTSTANDING_RECOVERY: "Settlement recovered",
     TransactionType.PREMIUM_CHARGE: "Overnight premium",
+    TransactionType.WALLET_TRANSFER: "Wallet transfer",
+    TransactionType.GAMES_TRANSFER_IN: "Transfer to Games",
+    TransactionType.GAMES_TRANSFER_OUT: "Transfer from Games",
+    TransactionType.REFERRAL_COMMISSION: "Referral credit",
+    TransactionType.PLATFORM_CHARGE: "Platform charge",
 }
+
+
+# The ledger's two groups (client request, Dec 2026): money moving in and out
+# of the account goes to the "Deposits & Withdrawals" tab, everything a trade
+# causes stays under "Trading". Admin adjustments count as funds: they are
+# almost always money an admin added or took off by hand (the client chose
+# this, knowing a trade corrected by an adjustment shows there too). Any type
+# not listed here is a trading entry, so a new type never vanishes from both.
+FUNDS_TYPES: frozenset[TransactionType] = frozenset(
+    {
+        TransactionType.DEPOSIT,
+        TransactionType.WITHDRAWAL,
+        TransactionType.WALLET_TRANSFER,
+        TransactionType.ADJUSTMENT,
+        TransactionType.BONUS,
+        TransactionType.PROMO,
+        TransactionType.PENALTY,
+        TransactionType.REFERRAL_COMMISSION,
+        TransactionType.INTER_USER,
+        TransactionType.GAMES_TRANSFER_IN,
+        TransactionType.GAMES_TRANSFER_OUT,
+        TransactionType.PLATFORM_CHARGE,
+    }
+)
+_FUNDS_VALUES = sorted(t.value for t in FUNDS_TYPES)
+
+LedgerGroup = Literal["all", "trading", "funds"]
+
+
+def group_of(ttype: TransactionType) -> str:
+    """'funds' or 'trading' — the tab an entry belongs to."""
+    return "funds" if ttype in FUNDS_TYPES else "trading"
 
 
 # Words / patterns that leak internal admin actions into the user's
@@ -140,6 +177,8 @@ async def ledger(
     to_date: datetime | None = None,
     limit: int = Query(default=200, ge=1, le=1000),
     skip: int = Query(default=0, ge=0),
+    *,
+    group: LedgerGroup = "all",
 ):
     """One page of the ledger for a date window (no window = all time).
 
@@ -148,6 +187,11 @@ async def ledger(
     the page used to load only the last month, capped at 1,000 entries, while
     Reports could go back to "All time". Opening / closing balance and the
     settlement total cover the whole window, not just the page shown.
+
+    `group` picks a tab: "funds" (deposits, withdrawals, wallet transfers,
+    admin adjustments … see FUNDS_TYPES), "trading" (everything else) or
+    "all". For a group, `total_credit` / `total_debit` sum that group over the
+    whole window; the balances stay the real wallet balance at either end.
     """
     q: dict[str, Any] = {"user_id": user.id}
     if from_date or to_date:
@@ -156,6 +200,11 @@ async def ledger(
             q["created_at"]["$gte"] = from_date
         if to_date:
             q["created_at"]["$lte"] = to_date
+    window_q = dict(q)
+    if group == "funds":
+        q["transaction_type"] = {"$in": _FUNDS_VALUES}
+    elif group == "trading":
+        q["transaction_type"] = {"$nin": _FUNDS_VALUES}
     # Newest first, THEN cut. Sorting ascending and cutting kept the oldest
     # `limit` rows of the window, so a busy account's ledger stopped days before
     # today and the page looked empty of anything recent.
@@ -167,12 +216,29 @@ async def ledger(
     oldest = await WalletTransaction.find(q).sort("+created_at").limit(1).to_list()
     closing = float(str(newest[0].balance_after)) if newest else None
     opening = float(str(oldest[0].balance_before)) if oldest else None
-    settlements = await WalletTransaction.find(
-        {**q, "transaction_type": TransactionType.SETTLEMENT_OUTSTANDING_BOOKED.value}
-    ).to_list()
+    # Settlement bookings are trading entries, so the funds tab has none.
+    settlements = (
+        []
+        if group == "funds"
+        else await WalletTransaction.find(
+            {**window_q, "transaction_type": TransactionType.SETTLEMENT_OUTSTANDING_BOOKED.value}
+        ).to_list()
+    )
     # Magnitude of each booking — the amount is always negative on
     # SETTLEMENT_OUTSTANDING_BOOKED rows, so abs() gives the summary figure.
     total_settlement_booked = sum(abs(float(str(t.amount))) for t in settlements)
+
+    # Money in / out of this tab over the whole window (not just this page).
+    # Only for a group: "All" mixes both, and a big all-time window would load
+    # every entry just to add it up.
+    total_credit = total_debit = 0.0
+    if group != "all":
+        for t in await WalletTransaction.find(q).to_list():
+            amt = float(str(t.amount))
+            if amt > 0:
+                total_credit += amt
+            else:
+                total_debit -= amt
 
     out = []
     for t in rows:
@@ -189,6 +255,7 @@ async def ledger(
                 "id": str(t.id),
                 "date": t.created_at,
                 "type": t.transaction_type.value,
+                "group": group_of(t.transaction_type),
                 "label": label,
                 "is_settlement": is_settlement,
                 "particulars": particulars,
@@ -205,6 +272,9 @@ async def ledger(
             "opening_balance": opening or 0.0,
             "closing_balance": closing or 0.0,
             "total_settlement_booked": total_settlement_booked,
+            "group": group,
+            "total_credit": round(total_credit, 2),
+            "total_debit": round(total_debit, 2),
             "count": len(out),
             # Every entry in the window, for paging (`skip` / `limit`).
             "total": total,
