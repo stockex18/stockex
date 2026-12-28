@@ -3,7 +3,7 @@
 import { Suspense, useMemo, useState } from "react";
 import { PageTourAuto } from "@/components/tour/PageTourAuto";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Gamepad2, Wallet as WalletIcon, Layers } from "lucide-react";
+import { AlertCircle, ArrowDownUp, Gamepad2, Wallet as WalletIcon, Layers } from "lucide-react";
 import { LedgerAPI, GamesAPI } from "@/lib/api";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -20,7 +20,11 @@ const ALL_VIEW_MAX = 1000;
 const GAME_KEY_TITLE: Record<string, string> = {};
 for (const id of ALL_GAME_IDS) GAME_KEY_TITLE[SETTINGS_KEY[id]] = GAME_META[id].title;
 
-type Source = "all" | "trading" | "games";
+// "funds" = the Deposits & Withdrawals tab: deposits, withdrawals, wallet
+// transfers, admin adjustments, bonuses… (server-side list: FUNDS_TYPES in
+// backend/app/api/v1/user/ledger.py). "trading" = every other trading-wallet
+// entry. Both page on the server.
+type Source = "all" | "trading" | "funds" | "games";
 
 type UnifiedRow = {
   id: string;
@@ -38,6 +42,7 @@ type UnifiedRow = {
 const SOURCES: { id: Source; label: string; icon: any }[] = [
   { id: "all", label: "All", icon: Layers },
   { id: "trading", label: "Trading", icon: WalletIcon },
+  { id: "funds", label: "Deposits & Withdrawals", icon: ArrowDownUp },
   { id: "games", label: "Games", icon: Gamepad2 },
 ];
 
@@ -108,18 +113,20 @@ export default function UserLedgerPage() {
   // Trading entries come from the server one page at a time, so any amount of
   // history can be browsed. "All" mixes in the games wallet, so it loads the
   // newest `page × pageSize` of each (up to ALL_VIEW_MAX) and merges them.
-  const tradingPaging =
-    source === "trading"
-      ? { skip: (page - 1) * pageSize, limit: pageSize }
-      : { skip: 0, limit: Math.min(page * pageSize, ALL_VIEW_MAX) };
+  // Trading / Deposits & Withdrawals: one server page of that group.
+  const serverPaged = source === "trading" || source === "funds";
+  const group = source === "trading" || source === "funds" ? source : "all";
+  const tradingPaging = serverPaged
+    ? { skip: (page - 1) * pageSize, limit: pageSize }
+    : { skip: 0, limit: Math.min(page * pageSize, ALL_VIEW_MAX) };
   const {
     data: tradingData,
     isFetching: tradingLoading,
     isError: tradingFailed,
     refetch: refetchTrading,
   } = useQuery({
-    queryKey: ["ledger", dates, tradingPaging],
-    queryFn: () => LedgerAPI.list({ ...dates, ...tradingPaging }),
+    queryKey: ["ledger", dates, tradingPaging, group],
+    queryFn: () => LedgerAPI.list({ ...dates, ...tradingPaging, group }),
     enabled: source !== "games",
     placeholderData: (prev) => prev,
   });
@@ -132,7 +139,7 @@ export default function UserLedgerPage() {
   } = useQuery({
     queryKey: ["games", "ledger", "all", dates],
     queryFn: () => GamesAPI.ledger({ ...dates, limit: ALL_VIEW_MAX }),
-    enabled: source !== "trading",
+    enabled: source === "all" || source === "games",
     placeholderData: (prev) => prev,
   });
 
@@ -158,33 +165,36 @@ export default function UserLedgerPage() {
   );
 
   const tradingTotal = Number(tradingData?.total ?? tradingRows.length);
-  const totalEntries =
-    source === "trading" ? tradingTotal : source === "games" ? gamesRows.length : tradingTotal + gamesRows.length;
+  const totalEntries = serverPaged
+    ? tradingTotal
+    : source === "games"
+      ? gamesRows.length
+      : tradingTotal + gamesRows.length;
 
-  // Trading view: the server already sent exactly this page. Games / All:
-  // sort newest first and cut this page out locally.
+  // Trading / Deposits & Withdrawals: the server already sent exactly this
+  // page. Games / All: sort newest first and cut this page out locally.
   const pagedRows = useMemo(() => {
-    if (source === "trading") return tradingRows;
+    if (serverPaged) return tradingRows;
     const pick = source === "games" ? gamesRows : [...tradingRows, ...gamesRows];
     const sorted = [...pick].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     const start = (page - 1) * pageSize;
     return sorted.slice(start, start + pageSize);
-  }, [source, tradingRows, gamesRows, page, pageSize]);
+  }, [source, serverPaged, tradingRows, gamesRows, page, pageSize]);
   // "All" can only merge the newest ALL_VIEW_MAX of each wallet; past that,
   // point the user at the Trading / Games view, which pages without a limit.
   const allViewCapped = source === "all" && page * pageSize > ALL_VIEW_MAX && tradingTotal > ALL_VIEW_MAX;
 
-  const isFetching = source === "games" ? gamesLoading : source === "trading" ? tradingLoading : tradingLoading || gamesLoading;
-  const hasData = source === "games" ? !!gamesData : source === "trading" ? !!tradingData : !!tradingData || !!gamesData;
+  const isFetching = source === "games" ? gamesLoading : serverPaged ? tradingLoading : tradingLoading || gamesLoading;
+  const hasData = source === "games" ? !!gamesData : serverPaged ? !!tradingData : !!tradingData || !!gamesData;
 
   // A failed call used to land on "No transactions yet." — the same screen an
   // account with no history gets. Say it plainly instead, and give the user
   // the one button that fixes it.
   const failed =
-    source === "games" ? !!gamesFailed : source === "trading" ? !!tradingFailed : !!tradingFailed || !!gamesFailed;
+    source === "games" ? !!gamesFailed : serverPaged ? !!tradingFailed : !!tradingFailed || !!gamesFailed;
   const retry = () => {
     if (source !== "games") refetchTrading();
-    if (source !== "trading") refetchGames();
+    if (source === "all" || source === "games") refetchGames();
   };
 
   // Games summary (tickets bought / winnings / current games balance).
@@ -243,19 +253,34 @@ export default function UserLedgerPage() {
         })}
       </div>
 
-      {/* Summary cards — Trading shows opening/closing/net; Games shows
-          tickets/winnings/balance. "All" hides them (two independent wallets
-          don't share one running balance). */}
-      {source === "trading" && (
-        <div className={cn("grid grid-cols-2 gap-3", totalSettlementBooked > 0 ? "md:grid-cols-4" : "md:grid-cols-3")}>
-          <SummaryCard label="Opening balance" value={formatINR(tradingData?.opening_balance)} />
-          <SummaryCard label="Closing balance" value={formatINR(tradingData?.closing_balance)} />
+      {/* Summary cards — Trading and Deposits & Withdrawals each sum their
+          own entries over the whole date window (opening / closing balance
+          would not add up once the other tab's rows are taken out); Games
+          shows tickets/winnings/balance. "All" hides them (two independent
+          wallets don't share one running balance). */}
+      {serverPaged && (
+        <div
+          className={cn(
+            "grid grid-cols-2 gap-3",
+            source === "trading" && totalSettlementBooked > 0 ? "md:grid-cols-4" : "md:grid-cols-3"
+          )}
+        >
           <SummaryCard
-            label="Net change"
-            value={formatINR((tradingData?.closing_balance ?? 0) - (tradingData?.opening_balance ?? 0))}
-            valueClass={pnlColor((tradingData?.closing_balance ?? 0) - (tradingData?.opening_balance ?? 0))}
+            label={source === "funds" ? "Money in" : "Credits"}
+            value={formatINR(tradingData?.total_credit ?? 0)}
+            valueClass="text-emerald-600 dark:text-emerald-400"
           />
-          {totalSettlementBooked > 0 && (
+          <SummaryCard
+            label={source === "funds" ? "Money out" : "Debits"}
+            value={formatINR(tradingData?.total_debit ?? 0)}
+            valueClass="text-destructive"
+          />
+          <SummaryCard
+            label="Net"
+            value={formatINR((tradingData?.total_credit ?? 0) - (tradingData?.total_debit ?? 0))}
+            valueClass={pnlColor((tradingData?.total_credit ?? 0) - (tradingData?.total_debit ?? 0))}
+          />
+          {source === "trading" && totalSettlementBooked > 0 && (
             <Card className="border-amber-500/40 bg-amber-500/10">
               <CardHeader className="pb-2">
                 <CardDescription className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
@@ -269,6 +294,14 @@ export default function UserLedgerPage() {
             </Card>
           )}
         </div>
+      )}
+      {serverPaged && (
+        <p className="text-[11px] text-muted-foreground">
+          {source === "trading"
+            ? "Deposits, withdrawals, wallet transfers and admin adjustments are in the Deposits & Withdrawals tab."
+            : "Trade P&L, brokerage and charges are in the Trading tab."}{" "}
+          Balance shows your wallet balance after each entry.
+        </p>
       )}
       {source === "games" && (
         <div className="grid grid-cols-3 gap-3">
@@ -310,7 +343,11 @@ export default function UserLedgerPage() {
       ) : pagedRows.length === 0 ? (
         failed ? null : (
           <div data-tour="lg-list" className="rounded-lg border border-border p-8 text-center text-xs text-muted-foreground">
-            {source === "games" ? "No games activity yet." : "No transactions yet."}
+            {source === "games"
+              ? "No games activity yet."
+              : source === "funds"
+                ? "No deposits, withdrawals or transfers in this period."
+                : "No transactions yet."}
           </div>
         )
       ) : (

@@ -739,7 +739,14 @@ export const GamesAPI = {
 };
 
 export const LedgerAPI = {
-  list: (params?: { from_date?: string; to_date?: string; limit?: number; skip?: number }) =>
+  // group: "trading" | "funds" (Deposits & Withdrawals tab) | "all" (default).
+  list: (params?: {
+    from_date?: string;
+    to_date?: string;
+    limit?: number;
+    skip?: number;
+    group?: "all" | "trading" | "funds";
+  }) =>
     unwrap<any>(api.get("/user/ledger", { params })),
 };
 
