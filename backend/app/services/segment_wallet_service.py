@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from decimal import Decimal
 from typing import Any
 
@@ -348,7 +349,8 @@ async def _cover_from_main(user_id: str | PydanticObjectId, kind: str) -> None:
 
         # 2) Debit MAIN once (atomic + version-guarded inside wallet_service).
         #    cover ≤ main_avail, so MAIN never floors/goes negative.
-        await wallet_service.adjust(
+        cover_tid = new_transfer_id(wallet_kinds.MAIN, kind)
+        main_txn = await wallet_service.adjust(
             user_id, -cover, transaction_type=TransactionType.WALLET_TRANSFER,
             narration=f"Auto-cover {kind} shortfall from main wallet",
             reference_type=f"WALLET:{kind}",
@@ -380,7 +382,7 @@ async def _cover_from_main(user_id: str | PydanticObjectId, kind: str) -> None:
             if updated is not None:
                 new_available = to_decimal(updated.get("available_balance"))
                 try:
-                    await WalletTransaction(
+                    seg_txn = WalletTransaction(
                         user_id=PydanticObjectId(str(user_id)),
                         transaction_type=TransactionType.WALLET_TRANSFER,
                         amount=Decimal128(str(cover)),
@@ -389,7 +391,9 @@ async def _cover_from_main(user_id: str | PydanticObjectId, kind: str) -> None:
                         reference_type=f"WALLET:{kind}",
                         narration="Auto-cover from main wallet",
                         status=TransactionStatus.COMPLETED,
-                    ).insert()
+                    )
+                    await seg_txn.insert()
+                    await _tag_transfer(main_txn, seg_txn, cover_tid)
                 except Exception:  # noqa: BLE001
                     logger.debug("cover_from_main_txn_failed", exc_info=True)
                 asyncio.create_task(
@@ -614,6 +618,45 @@ async def list_all(user_id: str | PydanticObjectId) -> list[dict[str, Any]]:
 
 
 # ── Transfers (Main ↔ segment, segment ↔ segment) ──────────────────────
+def new_transfer_id(from_kind: str, to_kind: str) -> str:
+    """Shared id for the two rows of one move: "<FROM>-><TO>:<hex>"."""
+    return f"{from_kind}->{to_kind}:{uuid.uuid4().hex[:12]}"
+
+
+def transfer_kinds(transfer_id: str | None) -> tuple[str, str] | None:
+    """(from_kind, to_kind) out of a transfer_id, or None if it isn't one."""
+    head = str(transfer_id or "").split(":", 1)[0]
+    if "->" not in head:
+        return None
+    a, b = head.split("->", 1)
+    return (a, b) if a and b else None
+
+
+async def _tag_transfer(out_txn: Any, in_txn: Any, transfer_id: str) -> None:
+    """Mark the two rows of one move so the user's ledger shows them as one.
+
+    Best-effort and after the fact: the money has already moved, and an
+    untagged pair just shows as two rows, as it did before."""
+    try:
+        if not (isinstance(out_txn, WalletTransaction) and isinstance(in_txn, WalletTransaction)):
+            return
+        if out_txn.id is None or in_txn.id is None:
+            return
+        # adjust() hands back a settlement row when nothing moved on the
+        # balance; only a real transfer row pair gets merged.
+        if not (
+            out_txn.transaction_type == TransactionType.WALLET_TRANSFER
+            and in_txn.transaction_type == TransactionType.WALLET_TRANSFER
+        ):
+            return
+        coll = WalletTransaction.get_motor_collection()
+        for txn, leg in ((out_txn, "out"), (in_txn, "in")):
+            tags = {"transfer_id": transfer_id, "transfer_leg": leg}
+            await coll.update_one({"_id": txn.id}, {"$set": tags})
+    except Exception:  # noqa: BLE001
+        logger.debug("wallet_transfer_tag_failed id=%s", transfer_id, exc_info=True)
+
+
 async def _transferable(user_id, kind: str) -> Decimal:
     if kind == wallet_kinds.MAIN:
         mw = await wallet_service.get_or_create(user_id)
@@ -643,26 +686,28 @@ async def transfer(
             f"Only free balance can transfer from {wallet_kinds.LABELS.get(from_kind, from_kind)}"
         )
 
+    # `ref` stays "<from>-><to>": wallet_service's sweep reads it to skip the
+    # wallet the money just left. The pair's own id goes in transfer_id.
     ref = f"{from_kind}->{to_kind}"
+    tid = new_transfer_id(from_kind, to_kind)
+    wt = TransactionType.WALLET_TRANSFER
+    to_note = f"Transfer to {wallet_kinds.LABELS.get(to_kind, to_kind)} wallet"
+    from_note = f"Transfer from {wallet_kinds.LABELS.get(from_kind, from_kind)} wallet"
     # Debit source.
     if from_kind == wallet_kinds.MAIN:
-        await wallet_service.adjust(user_id, -amt, transaction_type=TransactionType.WALLET_TRANSFER,
-                                    narration=f"Transfer to {wallet_kinds.LABELS.get(to_kind, to_kind)} wallet",
-                                    reference_type="WALLET_TRANSFER", reference_id=ref)
+        out_txn = await wallet_service.adjust(user_id, -amt, transaction_type=wt, narration=to_note,
+                                              reference_type="WALLET_TRANSFER", reference_id=ref)
     else:
-        await adjust(user_id, from_kind, -amt, transaction_type=TransactionType.WALLET_TRANSFER,
-                     narration=f"Transfer to {wallet_kinds.LABELS.get(to_kind, to_kind)} wallet",
-                     reference_id=ref)
+        out_txn = await adjust(user_id, from_kind, -amt, transaction_type=wt, narration=to_note,
+                               reference_id=ref)
     # Credit target (revert source on failure).
     try:
         if to_kind == wallet_kinds.MAIN:
-            await wallet_service.adjust(user_id, amt, transaction_type=TransactionType.WALLET_TRANSFER,
-                                        narration=f"Transfer from {wallet_kinds.LABELS.get(from_kind, from_kind)} wallet",
-                                        reference_type="WALLET_TRANSFER", reference_id=ref)
+            in_txn = await wallet_service.adjust(user_id, amt, transaction_type=wt, narration=from_note,
+                                                 reference_type="WALLET_TRANSFER", reference_id=ref)
         else:
-            await adjust(user_id, to_kind, amt, transaction_type=TransactionType.WALLET_TRANSFER,
-                         narration=f"Transfer from {wallet_kinds.LABELS.get(from_kind, from_kind)} wallet",
-                         reference_id=ref, allow_negative=True)
+            in_txn = await adjust(user_id, to_kind, amt, transaction_type=wt, narration=from_note,
+                                  reference_id=ref, allow_negative=True)
     except Exception:
         if from_kind == wallet_kinds.MAIN:
             await wallet_service.adjust(user_id, amt, transaction_type=TransactionType.WALLET_TRANSFER,
@@ -671,6 +716,7 @@ async def transfer(
             await adjust(user_id, from_kind, amt, transaction_type=TransactionType.WALLET_TRANSFER,
                          narration="Reverted failed transfer", allow_negative=True)
         raise
+    await _tag_transfer(out_txn, in_txn, tid)
     return {"from": from_kind, "to": to_kind, "amount": str(amt)}
 
 

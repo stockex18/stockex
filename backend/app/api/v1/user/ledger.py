@@ -38,6 +38,7 @@ from fastapi import APIRouter, Query
 from app.core.dependencies import CurrentUser
 from app.models.transaction import TransactionType, WalletTransaction
 from app.schemas.common import APIResponse
+from app.services import segment_wallet_service, wallet_kinds
 
 router = APIRouter(prefix="/ledger", tags=["user-ledger"])
 
@@ -104,6 +105,53 @@ LedgerGroup = Literal["all", "trading", "funds"]
 def group_of(ttype: TransactionType) -> str:
     """'funds' or 'trading' — the tab an entry belongs to."""
     return "funds" if ttype in FUNDS_TYPES else "trading"
+
+
+def _money_in_out(rows: list[Any]) -> tuple[float, float]:
+    """(credits, debits) of these rows. A move between the user's own wallets
+    is neither money in nor out, so a paired transfer is left out."""
+    credit = debit = 0.0
+    for t in rows:
+        if getattr(t, "transfer_leg", None):
+            continue
+        amt = float(str(t.amount))
+        if amt > 0:
+            credit += amt
+        else:
+            debit -= amt
+    return credit, debit
+
+
+async def _arrived_halves(user_id: Any, rows: list[Any]) -> dict[str, Any]:
+    """The arriving half of each paired transfer on this page, by transfer_id."""
+    out_ids = [t.transfer_id for t in rows if getattr(t, "transfer_leg", None) == "out" and t.transfer_id]
+    if not out_ids:
+        return {}
+    found = await WalletTransaction.find(
+        {"user_id": user_id, "transfer_id": {"$in": out_ids}, "transfer_leg": "in"}
+    ).to_list()
+    return {p.transfer_id: p for p in found}
+
+
+def _merged_transfer(out_row: Any, in_row: Any) -> dict[str, Any] | None:
+    """The one-row view of a move between the user's own wallets.
+
+    `out_row` is the wallet the money left, `in_row` the one it reached (same
+    transfer_id). None when the row isn't the leaving half of a complete pair,
+    so it shows as an ordinary row."""
+    if in_row is None or getattr(out_row, "transfer_leg", None) != "out":
+        return None
+    kinds = segment_wallet_service.transfer_kinds(getattr(out_row, "transfer_id", None))
+    if kinds is None:
+        return None
+    src, dst = kinds
+    return {
+        "from": wallet_kinds.LABELS.get(src, src),
+        "to": wallet_kinds.LABELS.get(dst, dst),
+        "amount": abs(float(str(out_row.amount))),
+        "from_balance": float(str(out_row.balance_after)),
+        "to_balance": float(str(in_row.balance_after)),
+    }
 
 
 # Words / patterns that leak internal admin actions into the user's
@@ -205,6 +253,10 @@ async def ledger(
         q["transaction_type"] = {"$in": _FUNDS_VALUES}
     elif group == "trading":
         q["transaction_type"] = {"$nin": _FUNDS_VALUES}
+    # One row per move between the user's own wallets: the arriving half of a
+    # paired transfer is folded into the leaving half below (client request,
+    # Dec 2026: "Transfer to MCX" + "Transfer from Main" read as a double entry).
+    q["transfer_leg"] = {"$ne": "in"}
     # Newest first, THEN cut. Sorting ascending and cutting kept the oldest
     # `limit` rows of the window, so a busy account's ledger stopped days before
     # today and the page looked empty of anything recent.
@@ -233,12 +285,8 @@ async def ledger(
     # every entry just to add it up.
     total_credit = total_debit = 0.0
     if group != "all":
-        for t in await WalletTransaction.find(q).to_list():
-            amt = float(str(t.amount))
-            if amt > 0:
-                total_credit += amt
-            else:
-                total_debit -= amt
+        total_credit, total_debit = _money_in_out(await WalletTransaction.find(q).to_list())
+    arrived = await _arrived_halves(user.id, rows)
 
     out = []
     for t in rows:
@@ -249,23 +297,31 @@ async def ledger(
 
         label = _LABELS.get(t.transaction_type, t.transaction_type.value)
         particulars = _sanitize_narration(t)
-
-        out.append(
-            {
-                "id": str(t.id),
-                "date": t.created_at,
-                "type": t.transaction_type.value,
-                "group": group_of(t.transaction_type),
-                "label": label,
-                "is_settlement": is_settlement,
-                "particulars": particulars,
-                "debit": -d if d < 0 else 0.0,
-                "credit": d if d > 0 else 0.0,
-                "balance": float(str(t.balance_after)),
-                "reference_type": t.reference_type,
-                "reference_id": t.reference_id,
-            }
-        )
+        row: dict[str, Any] = {
+            "id": str(t.id),
+            "date": t.created_at,
+            "type": t.transaction_type.value,
+            "group": group_of(t.transaction_type),
+            "label": label,
+            "is_settlement": is_settlement,
+            "particulars": particulars,
+            "debit": -d if d < 0 else 0.0,
+            "credit": d if d > 0 else 0.0,
+            "balance": float(str(t.balance_after)),
+            "reference_type": t.reference_type,
+            "reference_id": t.reference_id,
+            "transfer": None,
+        }
+        merged = _merged_transfer(t, arrived.get(getattr(t, "transfer_id", None) or ""))
+        if merged:
+            # One neutral row: no debit / credit, both wallets' balances after.
+            row.update(
+                particulars=f"{merged['from']} → {merged['to']} wallet",
+                debit=0.0,
+                credit=0.0,
+                transfer=merged,
+            )
+        out.append(row)
     return APIResponse(
         data={
             "rows": out,
