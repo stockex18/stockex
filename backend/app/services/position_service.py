@@ -3231,20 +3231,20 @@ def stop_intraday_to_carry_loop() -> None:
     _intraday_loop_stop = True
 
 
-# Minutes after the exchange close at which each group's rollover sweep fires.
-# One minute is enough slack for straggler orders to settle. NSE/BSE gets a
-# longer window (operator request, 2026-08-11) so a trader can still square off
-# manually after the bell before the engine carries the position or force-closes
-# it for want of overnight margin. Anything not listed defaults to 1.
+# Minutes after the platform close at which each group's rollover sweep fires.
+# One minute is enough slack for straggler orders to settle. Anything not
+# listed defaults to 1.
 #
-# 12, not 11: NSE's closing session keeps printing past the bell — the last
-# tick of 16 Sep landed at 15:41:57 — so a sweep at 15:41 books against a price
-# the exchange was still moving. One more minute and Zerodha has delivered the
-# session's final LTP and bid/ask. Operator: "3:42 me carry forward and
-# clearing, ek min wait karna taki last sahi LTP ask bid mile."
-#   NSE/BSE close 15:30 → fires 15:42
-#   MCX     close 23:30 → fires 23:31
-ROLLOVER_DELAY_MIN: dict[str, int] = {"INDIAN_EQUITY_FNO": 12, "MCX": 1}
+# NSE/BSE: 2 (client, 28 Dec 2026: carry at 15:47). It used to be 12, from when
+# the close was the exchange's 15:30 bell: NSE's closing session kept printing
+# until ~15:42, and traders could still square off by hand after the bell.
+# Since the platform close moved to 15:45 (17 Dec) neither holds — the
+# exchange's final price is long in, and a user's own exit is refused from
+# 15:45 (positions._is_segment_market_open_now) — so a 15:57 sweep only left
+# 12 minutes in which nobody could act before positions were part-closed.
+#   NSE/BSE close 15:45 → fires 15:47
+#   MCX     close 23:55 → fires 23:56
+ROLLOVER_DELAY_MIN: dict[str, int] = {"INDIAN_EQUITY_FNO": 2, "MCX": 1}
 
 
 def rollover_fire_after(close_t, group_name: str) -> tuple[int, int]:
