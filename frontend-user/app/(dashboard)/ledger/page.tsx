@@ -3,7 +3,7 @@
 import { Suspense, useMemo, useState } from "react";
 import { PageTourAuto } from "@/components/tour/PageTourAuto";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowDownUp, Gamepad2, Wallet as WalletIcon, Layers } from "lucide-react";
+import { AlertCircle, ArrowDownUp, ArrowLeftRight, Gamepad2, Wallet as WalletIcon, Layers } from "lucide-react";
 import { LedgerAPI, GamesAPI } from "@/lib/api";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -37,7 +37,12 @@ type UnifiedRow = {
   debit: number;
   credit: number;
   balance: number;
+  // A move between the user's own wallets, shown as ONE row (the server folds
+  // the two wallets' entries together): neutral amount, both balances after.
+  transfer?: Transfer | null;
 };
+
+type Transfer = { from: string; to: string; amount: number; from_balance: number; to_balance: number };
 
 const SOURCES: { id: Source; label: string; icon: any }[] = [
   { id: "all", label: "All", icon: Layers },
@@ -156,6 +161,15 @@ export default function UserLedgerPage() {
         debit: Number(r.debit) || 0,
         credit: Number(r.credit) || 0,
         balance: Number(r.balance) || 0,
+        transfer: r.transfer
+          ? {
+              from: String(r.transfer.from),
+              to: String(r.transfer.to),
+              amount: Number(r.transfer.amount) || 0,
+              from_balance: Number(r.transfer.from_balance) || 0,
+              to_balance: Number(r.transfer.to_balance) || 0,
+            }
+          : null,
       })),
     [tradingData]
   );
@@ -300,7 +314,8 @@ export default function UserLedgerPage() {
           {source === "trading"
             ? "Deposits, withdrawals, wallet transfers and admin adjustments are in the Deposits & Withdrawals tab."
             : "Trade P&L, brokerage and charges are in the Trading tab."}{" "}
-          Balance shows your wallet balance after each entry.
+          Balance shows your wallet balance after each entry
+          {source === "funds" ? "; a transfer between your wallets shows both wallets' balance." : "."}
         </p>
       )}
       {source === "games" && (
@@ -459,19 +474,34 @@ function LedgerRowView({ row, showSource }: { row: UnifiedRow; showSource: boole
           {row.particulars}
         </span>
       </td>
-      <td
-        className={cn(
-          "whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums",
-          row.debit > 0 && "text-destructive",
-          isSettlement && row.debit > 0 && "font-bold"
-        )}
-      >
-        {row.debit > 0 ? formatINR(row.debit) : ""}
+      {row.transfer ? (
+        // Money moved between the user's own wallets: neither a debit nor a
+        // credit to them overall, so one neutral amount across both columns.
+        <td colSpan={2} className="whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums text-sky-600 dark:text-sky-300">
+          <span className="inline-flex items-center gap-1">
+            <ArrowLeftRight className="size-3.5" />
+            {formatINR(row.transfer.amount)}
+          </span>
+        </td>
+      ) : (
+        <>
+          <td
+            className={cn(
+              "whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums",
+              row.debit > 0 && "text-destructive",
+              isSettlement && row.debit > 0 && "font-bold"
+            )}
+          >
+            {row.debit > 0 ? formatINR(row.debit) : ""}
+          </td>
+          <td className={cn("whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums", row.credit > 0 && "text-emerald-600 dark:text-emerald-400")}>
+            {row.credit > 0 ? formatINR(row.credit) : ""}
+          </td>
+        </>
+      )}
+      <td className="whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums font-semibold">
+        {row.transfer ? <TransferBalances t={row.transfer} /> : formatINR(row.balance)}
       </td>
-      <td className={cn("whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums", row.credit > 0 && "text-emerald-600 dark:text-emerald-400")}>
-        {row.credit > 0 ? formatINR(row.credit) : ""}
-      </td>
-      <td className="whitespace-nowrap px-3 py-2 text-right font-tabular tabular-nums font-semibold">{formatINR(row.balance)}</td>
     </tr>
   );
 }
@@ -502,20 +532,47 @@ function LedgerCardMobile({ row, showSource }: { row: UnifiedRow; showSource: bo
       </p>
 
       <div className="mt-2.5 flex items-end justify-between border-t border-border/50 pt-2">
-        <div
-          className={cn(
-            "font-tabular text-base font-semibold tabular-nums",
-            !hasAmount && "text-muted-foreground",
-            hasAmount && isDebit && "text-destructive",
-            hasAmount && !isDebit && "text-emerald-600 dark:text-emerald-400"
-          )}
-        >
-          {hasAmount ? `${isDebit ? "−" : "+"}${formatINR(amount)}` : "—"}
-        </div>
+        {row.transfer ? (
+          <div className="inline-flex items-center gap-1 font-tabular text-base font-semibold tabular-nums text-sky-600 dark:text-sky-300">
+            <ArrowLeftRight className="size-4" />
+            {formatINR(row.transfer.amount)}
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "font-tabular text-base font-semibold tabular-nums",
+              !hasAmount && "text-muted-foreground",
+              hasAmount && isDebit && "text-destructive",
+              hasAmount && !isDebit && "text-emerald-600 dark:text-emerald-400"
+            )}
+          >
+            {hasAmount ? `${isDebit ? "−" : "+"}${formatINR(amount)}` : "—"}
+          </div>
+        )}
         <div className="text-right">
           <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Balance</div>
-          <div className="font-tabular text-sm font-semibold tabular-nums">{formatINR(row.balance)}</div>
+          {row.transfer ? (
+            <TransferBalances t={row.transfer} />
+          ) : (
+            <div className="font-tabular text-sm font-semibold tabular-nums">{formatINR(row.balance)}</div>
+          )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Both wallets' balances after a transfer, e.g. "Main 0.00" / "MCX 1,14,149.11". */
+function TransferBalances({ t }: { t: Transfer }) {
+  return (
+    <div className="space-y-0.5 text-right font-tabular text-xs font-semibold tabular-nums">
+      <div>
+        <span className="mr-1 text-[10px] font-normal uppercase text-muted-foreground">{t.from}</span>
+        {formatINR(t.from_balance)}
+      </div>
+      <div>
+        <span className="mr-1 text-[10px] font-normal uppercase text-muted-foreground">{t.to}</span>
+        {formatINR(t.to_balance)}
       </div>
     </div>
   );

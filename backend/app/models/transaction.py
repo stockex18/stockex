@@ -123,6 +123,14 @@ class WalletTransaction(TimestampMixin):
     # One of FundingMode ("CASH"/"CHEQUE"/"BANKING"/"UPI"/"OTHERS"); None for
     # every non-funding row. Kept as str so old rows / unknowns never break.
     payment_mode: str | None = None
+    # A move between the user's own wallets (Main ↔ NSE / MCX / …) writes one
+    # row per wallet. Both rows carry the same transfer_id, "<FROM>-><TO>:<hex>"
+    # (wallet kinds), and transfer_leg "out" (the wallet the money left) or
+    # "in" (the wallet it reached), so the user's ledger can show the move as
+    # one row. None on every other row, and on transfers not yet paired
+    # (scripts/pair_wallet_transfers.py tags the older ones).
+    transfer_id: str | None = None
+    transfer_leg: str | None = None
 
     class Settings:
         name = "wallet_transactions"
