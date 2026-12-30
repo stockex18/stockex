@@ -464,16 +464,46 @@ async def create_holiday(payload: dict, admin: CurrentAdmin):
     )
     d = date.fromisoformat(payload["holiday_date"])
     ex = Exchange(payload.get("exchange", "NSE"))
-    # One row per exchange and day (unique index): saving the same day again
-    # edits it, so a session's times can be changed without deleting it.
+    # One row per exchange and day (unique index).
     lo = datetime.combine(d, datetime.min.time())
-    h = await TradingHoliday.find_one(
+    same_day = await TradingHoliday.find_one(
         {"exchange": ex.value, "holiday_date": {"$gte": lo, "$lt": lo + timedelta(days=1)}}
     )
-    if h is None:
+    # Edit sends the row's id, so the edit lands on THAT row even when the date
+    # or exchange changed. Before, the row was found by date + exchange only:
+    # moving Republic Day from 27 to 26 Jan 2027 (28 Dec) added a 26 Jan row
+    # and left 27 Jan a holiday. A built-in day has no row to edit.
+    edit_id = str(payload.get("id") or "").strip()
+    if edit_id and not edit_id.startswith("builtin:"):
+        try:
+            h = await TradingHoliday.get(PydanticObjectId(edit_id))
+        except Exception:  # noqa: BLE001 — a malformed id is "not found"
+            h = None
+        if h is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Holiday not found. It may have been deleted; refresh the page.",
+            )
+        if same_day is not None and same_day.id != h.id:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{ex.value} already has a holiday on {d.isoformat()}. "
+                    "Edit or delete that one instead."
+                ),
+            )
+        h.holiday_date = d
+        h.exchange = ex
+        for k, v in fields.items():
+            setattr(h, k, v)
+        await h.save()
+    elif same_day is None:
         h = TradingHoliday(holiday_date=d, exchange=ex, **fields)
         await h.insert()
     else:
+        # Adding a day that is already on the calendar edits it, so a
+        # session's times can be changed without deleting it first.
+        h = same_day
         for k, v in fields.items():
             setattr(h, k, v)
         await h.save()
