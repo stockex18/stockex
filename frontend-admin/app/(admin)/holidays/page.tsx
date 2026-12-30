@@ -24,8 +24,12 @@ export default function HolidaysPage() {
   const [adding, setAdding] = useState(false);
   const blank = { holiday_date: "", description: "", exchange: "NSE", is_muhurat: false, open_time: "", close_time: "" };
   const [form, setForm] = useState(blank);
+  // The row being edited. Sent with the save so a changed date or exchange
+  // moves THAT holiday instead of adding a second one.
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   function edit(r: any) {
+    setEditingId(r.id);
     setForm({
       holiday_date: r.holiday_date,
       description: r.description || "",
@@ -43,10 +47,17 @@ export default function HolidaysPage() {
       return;
     }
     try {
-      // Saving the same date + exchange again edits that day.
-      await SettingsAPI.createHoliday({ ...form, is_full_day: !form.is_muhurat });
+      // Editing sends the row's id; adding a date + exchange that is already
+      // on the calendar edits that day.
+      await SettingsAPI.createHoliday({
+        ...form,
+        is_full_day: !form.is_muhurat,
+        ...(editingId ? { id: editingId } : {}),
+      });
       toast.success("Saved");
       setAdding(false);
+      setEditingId(null);
+      setForm(blank);
       qc.invalidateQueries({ queryKey: ["admin", "holidays"] });
     } catch (e: any) {
       toast.error(e.message);
@@ -55,6 +66,7 @@ export default function HolidaysPage() {
 
   function addSession(r: any) {
     // A built-in NSE holiday can only be opened by a special session that day.
+    setEditingId(null);
     setForm({ ...blank, holiday_date: r.holiday_date, exchange: "NSE", is_muhurat: true, description: "Special session" });
     setAdding(true);
   }
@@ -146,17 +158,20 @@ export default function HolidaysPage() {
               open={adding}
               onOpenChange={(o) => {
                 setAdding(o);
-                if (!o) setForm(blank);
+                if (!o) {
+                  setForm(blank);
+                  setEditingId(null);
+                }
               }}
             >
               <DialogTrigger asChild>
-                <Button>
+                <Button onClick={() => setEditingId(null)}>
                   <Plus className="size-4" /> Add holiday
                 </Button>
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Holiday / Muhurat session</DialogTitle>
+                  <DialogTitle>{editingId ? "Edit holiday" : "Holiday / Muhurat session"}</DialogTitle>
                 </DialogHeader>
                 <div className="space-y-3">
                   <div className="space-y-1.5">
