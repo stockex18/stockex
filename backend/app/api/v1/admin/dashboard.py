@@ -18,17 +18,47 @@ from app.models.trade import Trade
 from app.models.transaction import (
     DepositRequest,
     DepositStatus,
+    TransactionType,
+    WalletTransaction,
     WithdrawalRequest,
     WithdrawalStatus,
 )
 from app.models.user import User, UserRole, UserStatus
 from app.models.wallet import Wallet
 from app.schemas.common import APIResponse
-from app.utils.time_utils import now_utc
+from app.utils.time_utils import now_utc, start_of_day_ist
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/dashboard", tags=["admin-dashboard"])
+
+
+#: Wallet entries that move a trade's brokerage between the nodes above the
+#: client. Signed as stored: + received, − passed on.
+_BROKERAGE_EARN_TYPES = [
+    TransactionType.ADMIN_BOOK_BROKERAGE.value,
+    TransactionType.SA_BROKERAGE_SHARE.value,
+    TransactionType.BROKER_CASCADE_BROKERAGE.value,
+    TransactionType.PATTI_BROKERAGE.value,
+]
+
+
+async def _brokerage_earned(admin_id, since) -> float:
+    """Net brokerage that reached this admin's own wallet since `since`."""
+    pipeline = [
+        {
+            "$match": {
+                "user_id": admin_id,
+                "transaction_type": {"$in": _BROKERAGE_EARN_TYPES},
+                "created_at": {"$gte": since},
+            }
+        },
+        {"$group": {"_id": None, "total": {"$sum": {"$toDecimal": "$amount"}}}},
+    ]
+    async for row in WalletTransaction.get_motor_collection().aggregate(pipeline):
+        total = row.get("total")
+        return float(str(total.to_decimal() if hasattr(total, "to_decimal") else total or 0))
+    return 0.0
 
 
 async def _safe(coro, default):
@@ -86,6 +116,9 @@ async def stats(admin: CurrentAdmin):
                     "trades_today": 0,
                     "today_volume": 0.0,
                     "today_revenue": 0.0,
+                    "today_earnings": round(
+                        await _safe(_brokerage_earned(admin.id, start_of_day_ist()), 0.0), 2
+                    ),
                     "holdings_count": 0,
                 },
                 "approvals": {"pending_deposits": 0, "pending_withdrawals": 0},
@@ -164,10 +197,20 @@ async def stats(admin: CurrentAdmin):
         ).count(),
         0,
     )
-    trade_q: dict = {"executed_at": {"$gte": today_start}, **user_id_filter}
+    # "Today" is the IST trading day, from 00:00 IST. It used to be the last 24
+    # hours, so at 12:45 on 31 Dec a broker's card still carried 129 of
+    # 30 Dec's fills and read 20.2 Cr turnover for a 3.0 Cr day.
+    day_start = start_of_day_ist()
+    trade_q: dict = {"executed_at": {"$gte": day_start}, **user_id_filter}
     trades_today = await _safe(Trade.find(trade_q).to_list(), [])
     today_volume = sum(float(str(t.value)) for t in trades_today)
+    # What the pool's clients paid. The super admin, the admin and the broker
+    # split it, so it is not anyone's income on its own.
     today_revenue = sum(float(str(t.brokerage)) for t in trades_today)
+    # THIS admin's own share of that brokerage: the signed brokerage entries on
+    # their own wallet today (+ booked / received, − passed up or down). A
+    # broker on 1,200 of 2,000 per Cr gets 60 %, not the whole 2,000.
+    today_earnings = await _safe(_brokerage_earned(admin.id, day_start), 0.0)
 
     wallets = await _safe(Wallet.find(user_id_filter).to_list(), [])
     total_balance = sum(float(str(w.available_balance)) for w in wallets)
@@ -193,6 +236,7 @@ async def stats(admin: CurrentAdmin):
                 "trades_today": len(trades_today),
                 "today_volume": round(today_volume, 2),
                 "today_revenue": round(today_revenue, 2),
+                "today_earnings": round(today_earnings, 2),
                 "holdings_count": holdings_count,
             },
             "approvals": {

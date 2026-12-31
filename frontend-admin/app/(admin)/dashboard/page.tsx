@@ -151,8 +151,11 @@ export default function AdminDashboardPage() {
     { label: "Demo users", value: num(stats?.users?.demo), hint: "Signed up on demo (virtual)", icon: FlaskConical, tone: "violet" },
     { label: "Wallet balance", value: inr(stats?.money?.wallet_balance_total), title: formatINR(stats?.money?.wallet_balance_total), hint: "All users", icon: CircleDollarSign, tone: "emerald" },
     { label: "Margin used", value: inr(stats?.money?.margin_used_total), title: formatINR(stats?.money?.margin_used_total), hint: "Locked in trades", icon: Banknote, tone: "amber" },
-    { label: "Today's volume", value: inr(stats?.trading?.today_volume), title: formatINR(stats?.trading?.today_volume), hint: "Turnover", icon: TrendingUp, tone: "violet" },
-    { label: "Today's revenue", value: inr(stats?.trading?.today_revenue), title: formatINR(stats?.trading?.today_revenue), hint: "Brokerage", icon: Banknote, tone: "emerald" },
+    // "Today" = since 00:00 IST (backend). Brokerage collected is what the
+    // clients paid; Your earnings is this login's own share of it.
+    { label: "Today's volume", value: inr(stats?.trading?.today_volume), title: formatINR(stats?.trading?.today_volume), hint: "Turnover (buy + sell), since 00:00 IST", icon: TrendingUp, tone: "violet" },
+    { label: "Brokerage collected", value: inr(stats?.trading?.today_revenue), title: formatINR(stats?.trading?.today_revenue), hint: "Paid by your clients today", icon: Banknote, tone: "emerald" },
+    { label: "Your earnings", value: inr(stats?.trading?.today_earnings), title: formatINR(stats?.trading?.today_earnings), hint: "Your brokerage share today", icon: CircleDollarSign, tone: "emerald" },
     { label: "Open positions", value: num(stats?.trading?.open_positions), hint: "Across users", icon: ListOrdered, tone: "sky" },
     { label: "Pending orders", value: num(stats?.trading?.pending_orders), hint: "Awaiting fill", icon: ListOrdered, tone: "amber" },
     { label: "Pending deposits", value: num(stats?.approvals?.pending_deposits), hint: "Approve in Money → Deposits", icon: ArrowDownToLine, tone: "emerald" },
