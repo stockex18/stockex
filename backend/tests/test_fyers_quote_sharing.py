@@ -373,11 +373,12 @@ async def test_a_fill_in_the_clients_favour_is_still_a_mismatch(goldten):
     assert goldten[0].difference.to_decimal() == Decimal("6")
 
 
-async def test_a_broker_side_fill_far_off_fyers_is_still_a_mismatch(goldten):
-    # 1 % above the ask: past what the engine trusts, so a data fault, not the rule.
+async def test_a_broker_side_fill_far_off_fyers_is_ok_too(goldten):
+    # 1 % above the ask: 31 Dec, no 0.5 % cap any more, so still the fill rule.
     trade = Namespace(id=ObjectId(), price=Decimal("137900"), market_price=Decimal("137900"))
     await _run_with_trade(_goldten_order(), trade)
-    assert goldten[0].status.value == "MISMATCH"
+    assert goldten[0].status.value == "OK"
+    assert goldten[0].note == "Broker favour (Fyers 136514)"
 
 
 async def test_a_broker_spread_markup_is_not_judged(goldten):

@@ -64,9 +64,31 @@ def test_a_slow_fyers_keeps_our_quote():
     assert side(OrderAction.BUY, D("120430"), D("120462"), D("120494"), delay=me.FYERS_FILL_WAIT_SEC + 0.2) is None
 
 
-def test_a_crossed_or_far_off_fyers_quote_is_ignored():
+def test_a_crossed_or_zero_fyers_quote_is_ignored():
     assert side(OrderAction.BUY, D("120430"), D("120500"), D("120490")) is None  # bid > ask
-    assert side(OrderAction.BUY, D("120430"), D("121200"), D("121300")) is None  # 0.72 % away
+    assert side(OrderAction.BUY, D("120430"), D("0"), D("0")) is None
+
+
+# 31 Dec (operator): the 0.5 % cap is gone. On 24 / 30 Dec our feed was late
+# or our bid/ask stuck, Fyers was right, and the cap threw Fyers away: every
+# one of these filled 0.5-0.9 % in the client's favour.
+def test_fyers_is_taken_at_any_distance_in_the_brokers_favour():
+    # (action, our fill base, Fyers bid, Fyers ask, the fill it should be)
+    cases = [
+        (S, "461.95", "458.00", "464.95", "458.00"),  # DELHIVERY 24 Dec
+        (S, "1218.80", "1209.90", "1211.00", "1209.90"),  # POLICYBZR 24 Dec
+        (S, "412.50", "410.35", "410.70", "410.35"),  # BEL 24 Dec
+        (B, "1336.10", "1343.00", "1346.50", "1346.50"),  # UNITDSPR 24 Dec
+        (B, "1338.80", "1343.00", "1346.50", "1346.50"),  # UNITDSPR 24 Dec (button)
+        (B, "1694.70", "1699.40", "1703.50", "1703.50"),  # PRESTIGE 30 Dec
+        (B, "3277.30", "3290.70", "3296.00", "3296.00"),  # ENRIN 30 Dec
+        (B, "239.75", "240.70", "241.05", "241.05"),  # MANAPPURAM 30 Dec
+    ]
+    for action, ours, bid, ask, fill in cases:
+        assert side(action, D(ours), D(bid), D(ask)) == D(fill), (action, ours)
+    # Still never in the client's favour, however far.
+    assert side(B, D("1000"), D("900"), D("950")) == D("1000")
+    assert side(S, D("1000"), D("1050"), D("1100")) == D("1000")
 
 
 def test_a_market_order_fills_at_the_live_side_not_the_screen():

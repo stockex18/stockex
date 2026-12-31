@@ -59,8 +59,6 @@ def is_crossed_quote(bid: Decimal | None, ask: Decimal | None) -> bool:
 #: How long a market fill waits for the Fyers quote that was requested when
 #: the order was placed (usually back in 25-40 ms, before the engine runs).
 FYERS_FILL_WAIT_SEC = 0.25
-#: A Fyers price further than this from ours is bad data, not a fresher quote.
-FYERS_MAX_GAP = Decimal("0.005")  # 0.5 %
 
 
 async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | None) -> Decimal | None:
@@ -72,14 +70,19 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
     while the market had moved: BUY 1,20,430 with the real ask at 1,20,494, a
     SELL 1,20,585 with the real bid at 1,20,544. Fyers' quote, read the moment
     the order was placed, was right every time (it matched our NEXT tick), so
-    the fill uses it (operator, 26 Nov: "Fyers ka price"). Anything wrong with
-    it - not connected, slow, crossed, or far from ours - and the fill keeps
-    our own quote, as before.
+    the fill uses it (operator, 26 Nov: "Fyers ka price"). Not connected,
+    slow, crossed or zero - and the fill keeps our own quote, as before.
 
     Broker's favour only (operator, 4 Dec): Fyers is taken only when it is
     worse for the client - a higher BUY, a lower SELL. Otherwise our own
     price stands. So a BUY fills at the higher of the two, a SELL at the
-    lower."""
+    lower.
+
+    No distance cap (operator, 31 Dec). Fyers used to be ignored when more
+    than 0.5 % from ours, as bad data. But on 24 and 30 Dec it was our feed
+    that was late or stuck, Fyers was right, and every one of ten such fills
+    went 0.5-0.9 % in the client's favour (DELHIVERY, POLICYBZR, BEL,
+    UNITDSPR, PRESTIGE, ENRIN, MANAPPURAM). So Fyers is taken at any distance."""
     if task is None:
         return None
     try:
@@ -95,12 +98,6 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
         return None  # crossed: not a quote anyone could trade on
     side = ask if action == OrderAction.BUY else bid
     if side is None or side <= 0:
-        return None
-    if kite_side and kite_side > 0 and abs(side - kite_side) / kite_side > FYERS_MAX_GAP:
-        logger.warning(
-            "matching_engine_fyers_quote_ignored",
-            extra={"fyers": str(side), "ours": str(kite_side), "action": str(action)},
-        )
         return None
     if not kite_side or kite_side <= 0:
         return side

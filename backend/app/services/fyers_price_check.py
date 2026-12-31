@@ -413,14 +413,10 @@ async def finish(task: asyncio.Task[_Snapshot | None] | None, *, order: Any, tra
                     bad, diff = verdict
                     # A market fill on the broker's side of Fyers (higher BUY,
                     # lower SELL) is the fill rule, not a fault (operator,
-                    # 4 Dec). Further off than the engine trusts Fyers stays red.
+                    # 4 Dec), at any distance (31 Dec: no 0.5 % cap).
                     if bad and filled_at is not None:
-                        from app.services.matching_engine import FYERS_MAX_GAP
-
                         side = (q.ask if action == "BUY" else q.bid) or q.ltp
-                        if side and diff <= side * FYERS_MAX_GAP and (
-                            compared > side if action == "BUY" else compared < side
-                        ):
+                        if side and (compared > side if action == "BUY" else compared < side):
                             bad, note = False, f"Broker favour (Fyers {side})"
                     status = PriceCheckStatus.MISMATCH if bad else PriceCheckStatus.OK
 
