@@ -13,7 +13,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -33,7 +35,7 @@ from app.services import (
     wallet_service,
 )
 from app.utils.decimal_utils import quantize_money, to_decimal
-from app.utils.time_utils import now_utc
+from app.utils.time_utils import IST, now_ist, now_utc
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +61,131 @@ def is_crossed_quote(bid: Decimal | None, ask: Decimal | None) -> bool:
 #: How long a market fill waits for the Fyers quote that was requested when
 #: the order was placed (usually back in 25-40 ms, before the engine runs).
 FYERS_FILL_WAIT_SEC = 0.25
-#: A Fyers price further than this from ours is bad data, not a fresher quote.
+#: Up to this far from ours, Fyers is simply the fresher market (either way).
 FYERS_MAX_GAP = Decimal("0.005")  # 0.5 %
+#: Beyond FYERS_MAX_GAP Fyers is still taken when it is WORSE for the client,
+#: up to this far: our own quote is the one most likely to be stale. Every
+#: Fyers mismatch of 24-30 Dec 2026 was 0.52-0.86 % in the client's favour
+#: on a quote 2-6 s old, and the old 0.5 % cut-off threw the right price away.
+FYERS_WORSE_CAP = Decimal("0.02")  # 2 %
+#: A quote whose exchange stamp is older than this is not filled on: the same
+#: 2 s the order validator and the screen use for "stale".
+FILL_MAX_QUOTE_AGE_SEC = 2.0
+
+
+class FyersFarOffError(Exception):
+    """Fyers is worse for the client by more than FYERS_WORSE_CAP: either the
+    market has moved a long way since our quote or one feed is wrong."""
+
+
+def _quote_age_sec(quote: dict[str, Any] | None) -> float | None:
+    """Seconds since the exchange stamped this quote, or None when the feed
+    carries no exchange clock (Infoway crypto / forex)."""
+    try:
+        ets = float((quote or {}).get("exchange_timestamp") or 0)
+    except (TypeError, ValueError):
+        return None
+    if ets <= 0:
+        return None
+    return time.time() - ets
+
+
+def _stamped_today(src: dict[str, Any] | None) -> bool:
+    """False only when `src` carries an exchange stamp from an earlier IST day.
+
+    Kite re-sends the previous session's last packet when the socket comes up,
+    so for the first seconds after 09:15 a contract can still read yesterday's
+    price and range. 30 Dec 2026: RELIANCE27JANFUT read 15:44:59 (29 Dec) data
+    until 09:15:44, and a BUY LIMIT 1222.20 filled on yesterday's day low.
+    """
+    try:
+        ets = float((src or {}).get("exchange_timestamp") or 0)
+    except (TypeError, ValueError):
+        return True
+    if ets <= 0:
+        return True
+    return datetime.fromtimestamp(ets, IST).date() == now_ist().date()
+
+
+def _price_is_from_today(token: str) -> bool:
+    """Both the raw tick and the 1 s quote of a Zerodha token are from today's
+    session (or carry no stamp at all). Non-Zerodha tokens always pass."""
+    tok = str(token)
+    if not tok.isdigit():
+        return True
+    try:
+        from app.services.zerodha_service import zerodha as _zs
+
+        raw = _zs.ticks_by_token.get(int(tok))
+    except Exception:  # noqa: BLE001 — no websocket on this worker
+        raw = None
+    return _stamped_today(raw) and _stamped_today(market_data_service.get_quote_instant(tok))
+
+
+#: How long a market fill may wait for a fresh quote before it is refused.
+FILL_FRESH_WAIT_SEC = 1.0
+_FILL_FRESH_POLL_SEC = 0.1
+
+
+def _is_fresh(quote: dict[str, Any] | None) -> bool:
+    """Not provably stale: no exchange clock (crypto / forex) counts as fresh."""
+    age = _quote_age_sec(quote)
+    return age is None or age <= FILL_MAX_QUOTE_AGE_SEC
+
+
+async def _newest_quote(token: str) -> dict[str, Any] | None:
+    """A quote built from the newest Zerodha tick, or None.
+
+    Only the feed-leader worker holds the raw ticks (`ticks_by_token`, written
+    on every tick); its shared 1 s quote can run seconds behind them when the
+    tick loop is slow. The quote is rebuilt through the normal overlay, so the
+    admin's segment spread still applies — the raw Kite bid/ask would skip it.
+    None on any other worker, for a non-Zerodha token, or if the newest tick
+    is itself older than FILL_MAX_QUOTE_AGE_SEC.
+    """
+    tok = str(token)
+    if not tok.isdigit():
+        return None
+    try:
+        from app.services.zerodha_service import zerodha as _zs
+
+        raw = _zs.ticks_by_token.get(int(tok))
+    except Exception:  # noqa: BLE001 — no websocket on this worker
+        return None
+    age = _quote_age_sec(raw)
+    if not raw or age is None or age > FILL_MAX_QUOTE_AGE_SEC:
+        return None
+    try:
+        q = await market_data_service._overlay_all(  # noqa: SLF001 — same pipeline get_quote uses
+            tok, dict(market_data_service.get_quote_instant(tok) or {}), allow_rest=False
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    age = _quote_age_sec(q)
+    return q if age is not None and age <= FILL_MAX_QUOTE_AGE_SEC else None
+
+
+async def _wait_for_fresh_quote(token: str, wait_sec: float | None = None) -> dict[str, Any] | None:
+    """Poll for a fresh quote for up to `wait_sec` (default FILL_FRESH_WAIT_SEC)
+    seconds; None if none came.
+
+    Kite sends roughly one packet a second per contract, so a quote that is
+    2-3 s old is usually replaced within a second. Waiting that long costs the
+    client a fraction of a second; refusing costs them a retry.
+    """
+    deadline = time.monotonic() + (FILL_FRESH_WAIT_SEC if wait_sec is None else wait_sec)
+    while True:
+        q = await _newest_quote(token)
+        if q is None:
+            try:
+                q = await market_data_service.get_quote(token)
+            except Exception:  # noqa: BLE001
+                q = None
+        if q and _quote_age_sec(q) is not None and _is_fresh(q):
+            return q
+        if time.monotonic() >= deadline:
+            return None
+        await asyncio.sleep(_FILL_FRESH_POLL_SEC)
 
 
 async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | None) -> Decimal | None:
@@ -96,13 +221,28 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
     side = ask if action == OrderAction.BUY else bid
     if side is None or side <= 0:
         return None
-    if kite_side and kite_side > 0 and abs(side - kite_side) / kite_side > FYERS_MAX_GAP:
-        logger.warning(
-            "matching_engine_fyers_quote_ignored",
+    if not kite_side or kite_side <= 0:
+        return side
+    worse_for_client = side > kite_side if action == OrderAction.BUY else side < kite_side
+    gap = abs(side - kite_side) / kite_side
+    if gap > FYERS_MAX_GAP:
+        # Further off than a fresher tick explains. When it is BETTER for the
+        # client, ours stands (Fyers is never taken in the client's favour).
+        # When it is WORSE, ours is most likely the stale one: take Fyers up to
+        # FYERS_WORSE_CAP (31 Dec 2026, client: Zerodha price fast and
+        # accurate, fewer Fyers deviations). Beyond that, the caller decides.
+        if not worse_for_client:
+            return None
+        if gap > FYERS_WORSE_CAP:
+            logger.warning(
+                "matching_engine_fyers_far_off",
+                extra={"fyers": str(side), "ours": str(kite_side), "action": str(action)},
+            )
+            raise FyersFarOffError(f"Fyers {side} vs ours {kite_side}")
+        logger.info(
+            "matching_engine_fyers_beyond_gap_taken",
             extra={"fyers": str(side), "ours": str(kite_side), "action": str(action)},
         )
-        return None
-    if not kite_side or kite_side <= 0:
         return side
     return max(side, kite_side) if action == OrderAction.BUY else min(side, kite_side)
 
@@ -125,15 +265,17 @@ def _button_price(
 
     None (our quote is used) when it is missing, more than 1 % from ours, or
     our book is gone (crossed / no bid-ask). Never better for the client than
-    the far side of our live book: a hand-edited price can't buy below the bid
-    or sell above the ask."""
+    the market: a BUY never fills below our ask, a SELL never above our bid.
+    It used to allow anything up to the FAR side, so a stale screen bought at
+    our bid (UNITDSPR, 24 Dec 2026: BUY at 1,338.80 with the ask at 1,342.00).
+    """
     if not expected or expected <= 0 or not ours or ours <= 0:
         return None
     if abs(expected - ours) / ours > BUTTON_MAX_GAP:
         return None
     if action == OrderAction.BUY:
-        return max(expected, bid) if bid and bid > 0 else None
-    return min(expected, ask) if ask and ask > 0 else None
+        return max(expected, ask) if ask and ask > 0 else None
+    return min(expected, bid) if bid and bid > 0 else None
 
 
 async def execute_market_order(
@@ -172,81 +314,159 @@ async def execute_market_order(
     # needs the true LTP as its midpoint, not the chosen fill price.
     raw_ltp = ltp
 
-    fill_price = ltp
-    bid: Decimal | None = None
-    ask: Decimal | None = None
-    try:
-        quote = await market_data_service.get_quote(order.instrument.token)
-        bid_raw = quote.get("bid")
-        ask_raw = quote.get("ask")
-        bid = to_decimal(bid_raw) if bid_raw not in (None, 0, "0") else None
-        ask = to_decimal(ask_raw) if ask_raw not in (None, 0, "0") else None
-    except Exception:
-        logger.exception("matching_engine_quote_fetch_failed")
-
-    # ── Crossed-quote guard (anti-arbitrage) ─────────────────────────
-    # A BUY fills at the ask and a SELL at the bid, which is only sound
-    # while the quote is valid — ask >= bid. A stale or mis-merged tick
-    # (most often in the seconds around an exchange close/auction, or when
-    # bid comes from one snapshot and ask from another) can invert them so
-    # that bid > ask. On a crossed quote the two sides point the WRONG way:
-    # the user buys at the LOW ask and sells at the HIGH bid in the same
-    # instant, so a round-trip is risk-free profit. Left open, a frozen
-    # crossed quote can simply be hammered — buy, sell, repeat — until it
-    # clears. (Incident: feed froze at bid 1352 / ask 1273.40 against a real
-    # price near 1313; one account round-tripped 100-500 qty for ~2 minutes
-    # and booked ~99,000 risk-free.)
-    #
-    # STRICTLY greater-than: bid == ask is a LOCKED quote, which is perfectly
-    # normal in a thin book and is what several of our feeds emit when they
-    # set bid = ask = ltp. Using >= here would throw away almost every quote.
-    #
-    # Discard BOTH sides, not one: leaving either in place still lets the
-    # round-trip come out lopsided. With both gone, `live_side` is None, the
-    # fill falls through to LTP, and BUY and SELL both transact at that SAME
-    # single value — so the round-trip nets ~0 before charges. The
-    # expected-price slippage cap below also re-references LTP for the same
-    # reason (`reference = live_side or ltp`), so a client that tampers its
-    # expected price to the crossed value can no longer show 0% deviation.
-    if is_crossed_quote(bid, ask):
-        logger.warning(
-            "matching_engine_crossed_quote_discarded",
-            extra={
-                "symbol": getattr(order.instrument, "symbol", None),
-                "token": getattr(order.instrument, "token", None),
-                "bid": str(bid),
-                "ask": str(ask),
-                "ltp": str(ltp),
-                "user_id": str(getattr(order, "user_id", "")),
-            },
-        )
-        bid = ask = None
-
-    # Choose the live close-side price for this action.
-    live_side: Decimal | None
-    if order.action == OrderAction.BUY:
-        live_side = ask if (ask is not None and ask > 0) else None
-    else:
-        live_side = bid if (bid is not None and bid > 0) else None
-    # The fresher market: Fyers' quote from the moment of placement, when it
-    # is there and sane (see `_fyers_live_side`). Admin "Manual" prices below
-    # still win over it. Compared against the clicked button price when there
-    # is one (see `_button_price`), else ours, else our LTP when the bid/ask is
-    # gone, so Fyers can't hand the client a better price.
-    button = None
-    if (
+    market_fill = (
         order.order_type == OrderType.MARKET
         and str(getattr(order, "close_reason", "") or "") not in ("SL_HIT", "TP_HIT")
         and not (force_fill_price is not None and force_fill_price > 0)
-    ):
-        button = _button_price(order.action, expected_price, bid, ask, live_side)
-    _fy = await _fyers_live_side(
-        fyers_task, order.action, button or live_side or (ltp if ltp and ltp > 0 else None)
     )
+    # Exits are never refused: a user (or the risk enforcer) must always be
+    # able to flatten. They still get Fyers when it is in range.
+    may_refuse = market_fill and not getattr(order, "is_squareoff", False)
+    token = order.instrument.token
+
+    quote: dict[str, Any] = {}
+    try:
+        quote = await market_data_service.get_quote(token)
+    except Exception:
+        logger.exception("matching_engine_quote_fetch_failed")
+
+    def _take_ltp(q: dict[str, Any]) -> None:
+        """A refreshed quote moves the reference LTP with it."""
+        nonlocal ltp, raw_ltp
+        try:
+            v = to_decimal(q.get("ltp") or 0)
+        except Exception:  # noqa: BLE001
+            return
+        if v > 0:
+            ltp = raw_ltp = v
+
+    # FRESH-PRICE CHECK, step 1: a quote the exchange stamped more than 2 s ago
+    # is replaced by one built from the newest tick when this worker holds it.
+    # On 30 Dec 2026 fills landed on quotes 2.4-6.7 s old while the feed
+    # leader's 1 s loop ran 2-6 s behind (PRESTIGE 1,694.70, market 1,703.50).
+    if may_refuse and not _is_fresh(quote):
+        newer = await _newest_quote(token)
+        if newer is not None:
+            quote = newer
+            _take_ltp(quote)
+
+    def _book(q: dict[str, Any]) -> tuple[Decimal | None, Decimal | None]:
+        """(bid, ask) from a quote; both None when missing or crossed."""
+        try:
+            bid_raw = q.get("bid")
+            ask_raw = q.get("ask")
+            b = to_decimal(bid_raw) if bid_raw not in (None, 0, "0") else None
+            a = to_decimal(ask_raw) if ask_raw not in (None, 0, "0") else None
+        except Exception:  # noqa: BLE001
+            logger.exception("matching_engine_quote_parse_failed")
+            return None, None
+        # ── Crossed-quote guard (anti-arbitrage) ─────────────────────────
+        # A BUY fills at the ask and a SELL at the bid, which is only sound
+        # while the quote is valid — ask >= bid. A stale or mis-merged tick
+        # (most often in the seconds around an exchange close/auction, or when
+        # bid comes from one snapshot and ask from another) can invert them so
+        # that bid > ask. On a crossed quote the two sides point the WRONG way:
+        # the user buys at the LOW ask and sells at the HIGH bid in the same
+        # instant, so a round-trip is risk-free profit. Left open, a frozen
+        # crossed quote can simply be hammered — buy, sell, repeat — until it
+        # clears. (Incident: feed froze at bid 1352 / ask 1273.40 against a real
+        # price near 1313; one account round-tripped 100-500 qty for ~2 minutes
+        # and booked ~99,000 risk-free.)
+        #
+        # STRICTLY greater-than: bid == ask is a LOCKED quote, which is perfectly
+        # normal in a thin book and is what several of our feeds emit when they
+        # set bid = ask = ltp. Using >= here would throw away almost every quote.
+        #
+        # Discard BOTH sides, not one: leaving either in place still lets the
+        # round-trip come out lopsided. With both gone, `live_side` is None, the
+        # fill falls through to LTP, and BUY and SELL both transact at that SAME
+        # single value — so the round-trip nets ~0 before charges. The
+        # expected-price slippage cap below also re-references LTP for the same
+        # reason (`reference = live_side or ltp`), so a client that tampers its
+        # expected price to the crossed value can no longer show 0% deviation.
+        if is_crossed_quote(b, a):
+            logger.warning(
+                "matching_engine_crossed_quote_discarded",
+                extra={
+                    "symbol": getattr(order.instrument, "symbol", None),
+                    "token": getattr(order.instrument, "token", None),
+                    "bid": str(b),
+                    "ask": str(a),
+                    "ltp": str(ltp),
+                    "user_id": str(getattr(order, "user_id", "")),
+                },
+            )
+            return None, None
+        return b, a
+
+    def _close_side(b: Decimal | None, a: Decimal | None) -> Decimal | None:
+        """The live close-side price for this action."""
+        if order.action == OrderAction.BUY:
+            return a if (a is not None and a > 0) else None
+        return b if (b is not None and b > 0) else None
+
+    async def _with_fyers(b, a, side):
+        """(button, fyers) for this book. The fresher market: Fyers' quote from
+        the moment of placement, when it is there and sane (see
+        `_fyers_live_side`). Admin "Manual" prices below still win over it.
+        Compared against the clicked button price when there is one (see
+        `_button_price`), else ours, else our LTP when the bid/ask is gone, so
+        Fyers can't hand the client a better price."""
+        btn = _button_price(order.action, expected_price, b, a, side) if market_fill else None
+        try:
+            fy = await _fyers_live_side(
+                fyers_task, order.action, btn or side or (ltp if ltp and ltp > 0 else None)
+            )
+        except FyersFarOffError:
+            fy = None
+            if may_refuse:
+                raise OrderRejectedError(
+                    "The price moved sharply while the order was being placed. "
+                    "Please check the price and try again.",
+                    code="PRICE_MOVED",
+                ) from None
+        return btn, fy
+
+    bid, ask = _book(quote)
+    live_side = _close_side(bid, ask)
+    button, _fy = await _with_fyers(bid, ask, live_side)
+
+    # FRESH-PRICE CHECK, step 2: still stale and Fyers could not price it.
+    # Wait up to FILL_FRESH_WAIT_SEC for a fresh quote and fill on that; only
+    # if none arrives is the order refused (31 Dec 2026, client: no on/off
+    # switch, so refuse as rarely as possible).
+    if may_refuse and _fy is None and not _is_fresh(quote):
+        _age = _quote_age_sec(quote)
+        fresh = await _wait_for_fresh_quote(token)
+        if fresh is None:
+            logger.warning(
+                "matching_engine_stale_quote_refused",
+                extra={
+                    "symbol": getattr(order.instrument, "symbol", None),
+                    "age_sec": round(_age or 0, 1),
+                    "user_id": str(getattr(order, "user_id", "")),
+                },
+            )
+            raise OrderRejectedError(
+                "The price is updating. Please try again in a moment.",
+                code="STALE_PRICE",
+            )
+        logger.info(
+            "matching_engine_stale_quote_refreshed",
+            extra={"symbol": getattr(order.instrument, "symbol", None), "age_sec": round(_age or 0, 1)},
+        )
+        quote = fresh
+        _take_ltp(quote)
+        bid, ask = _book(quote)
+        live_side = _close_side(bid, ask)
+        button, _fy = await _with_fyers(bid, ask, live_side)
+
     if button is not None:
         live_side = _fy or button
     elif _fy is not None:
         live_side = _fy
+    # After any refresh above, so the LTP fallback is the fresh one too.
+    fill_price = ltp
 
     # Admin "Manual" entry — an operator-supplied fill price that must be
     # honoured EXACTLY. No slippage cap, no live-side override: the admin
@@ -1125,6 +1345,10 @@ async def trigger_pending_orders() -> int:
     for o in rows:
         try:
             if _segment_closed(o):
+                continue
+            # Market open: never fire on the previous session's price or range
+            # (see `_price_is_from_today`); wait for today's first tick.
+            if not _price_is_from_today(o.instrument.token):
                 continue
             ltp = ltp_map.get(o.instrument.token)
             # ltp=0 is as bad as ltp=None — BUY LIMIT would falsely fire

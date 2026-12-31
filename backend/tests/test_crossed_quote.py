@@ -59,9 +59,10 @@ def test_both_sides_are_discarded_not_one():
     """Leaving either side in place still lets the round-trip come out
     lopsided; both must go so the fill falls through to a single LTP."""
     src = inspect.getsource(me.execute_market_order)
-    i = src.index("is_crossed_quote")
+    i = src.index("if is_crossed_quote(b, a):")
     window = src[i : i + 700]
-    assert "bid = ask = None" in window
+    # Inside `_book`: a crossed quote returns NEITHER side.
+    assert "return None, None" in window
 
 
 def test_fallback_reference_is_ltp_for_the_slippage_cap():
@@ -75,4 +76,6 @@ def test_fallback_reference_is_ltp_for_the_slippage_cap():
 def test_guard_runs_before_the_side_is_picked():
     """Discarding after `live_side` is chosen would be a no-op."""
     src = inspect.getsource(me.execute_market_order)
-    assert src.index("is_crossed_quote") < src.index("live_side = ask if")
+    # `_book` (which holds the guard) feeds `_close_side`, every time.
+    assert src.index("is_crossed_quote") < src.index("live_side = _close_side(")
+    assert src.count("bid, ask = _book(quote)") == src.count("live_side = _close_side(bid, ask)")
