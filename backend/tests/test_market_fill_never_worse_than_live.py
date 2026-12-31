@@ -93,7 +93,7 @@ def test_fyers_is_taken_at_any_distance_in_the_brokers_favour():
 
 def test_a_market_order_fills_at_the_live_side_not_the_screen():
     src = inspect.getsource(me.execute_market_order)
-    assert "fyers_task, order.action, button or live_side or (ltp" in src
+    assert "fyers_task, order.action, btn or side or (ltp" in src
     i = src.index('not in ("SL_HIT", "TP_HIT") and live_side is not None:')
     assert "fill_price = live_side" in src[i : i + 120]
     assert "_never_worse_than_live" not in inspect.getsource(me)
@@ -127,10 +127,13 @@ def test_the_button_price_is_the_base():
     assert me._button_price(S, D("161068"), D("161090"), D("161140"), D("161090")) == D("161068")
 
 
-def test_a_hand_edited_button_cant_beat_our_book():
-    # Can't buy below our bid or sell above our ask.
-    assert me._button_price(B, D("161000"), D("161040"), D("161090"), D("161090")) == D("161040")
-    assert me._button_price(S, D("161200"), D("161090"), D("161140"), D("161090")) == D("161140")
+def test_a_stale_or_hand_edited_button_cant_beat_the_market():
+    # 31 Dec 2026: never below our ask on a BUY, never above our bid on a SELL
+    # (it used to allow down to the bid / up to the ask).
+    assert me._button_price(B, D("161000"), D("161040"), D("161090"), D("161090")) == D("161090")
+    assert me._button_price(S, D("161200"), D("161090"), D("161140"), D("161090")) == D("161090")
+    # UNITDSPR 24 Dec: screen 1,338.80, our book 1,338.80 / 1,342.00 -> 1,342.00.
+    assert me._button_price(B, D("1338.80"), D("1338.80"), D("1342.00"), D("1342.00")) == D("1342.00")
 
 
 def test_no_button_when_far_off_missing_or_the_book_is_gone():
@@ -150,7 +153,8 @@ def test_fyers_moves_the_button_only_in_the_brokers_favour():
 
 def test_sl_tp_and_manual_fills_skip_the_button():
     src = inspect.getsource(me.execute_market_order)
-    i = src.index("button = None")
-    gate = src[i : src.index("button = _button_price(")]
+    i = src.index("market_fill = (")
+    gate = src[i : src.index("may_refuse = ")]
     assert '("SL_HIT", "TP_HIT")' in gate and "force_fill_price" in gate
+    assert "_button_price(order.action, expected_price, b, a, side) if market_fill else None" in src
     assert "live_side = _fy or button" in src
