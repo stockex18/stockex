@@ -114,18 +114,18 @@ def test_a_fresh_quote_arriving_while_waiting_fills(engine):
     assert engine["fill"] == D("241.05")  # MANAPPURAM 30 Dec: the real ask
 
 
-def test_a_refreshed_quote_still_goes_through_the_fyers_rule(engine):
-    # Our stale ask 1,720 is 0.97 % ABOVE Fyers' 1,703.50: Fyers is better for
-    # the client, so it is not taken, and the order waits for a fresh quote.
-    # The fresh ask 1,703.00 is then within 0.5 % of Fyers -> the higher one.
+def test_a_stale_quote_with_fyers_fills_at_once_in_the_brokers_favour(engine):
+    # Our stale ask 1,720 is 0.97 % ABOVE Fyers' 1,703.50. With no distance
+    # cap (operator, 31 Dec) Fyers prices the order, so there is no wait: the
+    # fill is the higher of the two, ours.
     engine["quote"] = [
         _quote(4.0, bid="1718.00", ask="1720.00"),
         _quote(0.4, bid="1701.00", ask="1703.00"),
     ]
     with pytest.raises(_ReachedFillError):
         _run(_order(), fyers=lambda: _fyers(D("1699.40"), D("1703.50")))
-    assert engine["reads"] >= 2  # it waited for the refresh
-    assert engine["fill"] == D("1703.50")
+    assert engine["reads"] == 1  # no wait
+    assert engine["fill"] == D("1720.00")
 
 
 def test_a_fresh_quote_fills(engine):
@@ -160,18 +160,12 @@ def test_a_feed_without_an_exchange_clock_is_not_judged(engine):
         _run(_order())
 
 
-def test_fyers_far_worse_refuses_an_open(engine):
-    engine["quote"] = _quote(0.5)
-    with pytest.raises(OrderRejectedError) as e:
-        _run(_order(), fyers=lambda: _fyers(D("1740"), D("1745")))  # 2.97 % above our ask
-    assert e.value.code == "PRICE_MOVED"
-
-
-def test_fyers_far_worse_still_lets_an_exit_through_on_our_price(engine):
+def test_fyers_far_worse_is_taken_at_any_distance(engine):
+    # 31 Dec (operator): no distance cap; Fyers is never refused for distance.
     engine["quote"] = _quote(0.5)
     with pytest.raises(_ReachedFillError):
-        _run(_order(is_squareoff=True), fyers=lambda: _fyers(D("1740"), D("1745")))
-    assert engine["fill"] == D("1694.70")
+        _run(_order(), fyers=lambda: _fyers(D("1740"), D("1745")))  # 2.97 % above our ask
+    assert engine["fill"] == D("1745")
 
 
 # ── The newest-tick quote itself ──────────────────────────────────────

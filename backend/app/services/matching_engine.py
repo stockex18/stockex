@@ -61,21 +61,9 @@ def is_crossed_quote(bid: Decimal | None, ask: Decimal | None) -> bool:
 #: How long a market fill waits for the Fyers quote that was requested when
 #: the order was placed (usually back in 25-40 ms, before the engine runs).
 FYERS_FILL_WAIT_SEC = 0.25
-#: Up to this far from ours, Fyers is simply the fresher market (either way).
-FYERS_MAX_GAP = Decimal("0.005")  # 0.5 %
-#: Beyond FYERS_MAX_GAP Fyers is still taken when it is WORSE for the client,
-#: up to this far: our own quote is the one most likely to be stale. Every
-#: Fyers mismatch of 24-30 Dec 2026 was 0.52-0.86 % in the client's favour
-#: on a quote 2-6 s old, and the old 0.5 % cut-off threw the right price away.
-FYERS_WORSE_CAP = Decimal("0.02")  # 2 %
 #: A quote whose exchange stamp is older than this is not filled on: the same
 #: 2 s the order validator and the screen use for "stale".
 FILL_MAX_QUOTE_AGE_SEC = 2.0
-
-
-class FyersFarOffError(Exception):
-    """Fyers is worse for the client by more than FYERS_WORSE_CAP: either the
-    market has moved a long way since our quote or one feed is wrong."""
 
 
 def _quote_age_sec(quote: dict[str, Any] | None) -> float | None:
@@ -197,14 +185,19 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
     while the market had moved: BUY 1,20,430 with the real ask at 1,20,494, a
     SELL 1,20,585 with the real bid at 1,20,544. Fyers' quote, read the moment
     the order was placed, was right every time (it matched our NEXT tick), so
-    the fill uses it (operator, 26 Nov: "Fyers ka price"). Anything wrong with
-    it - not connected, slow, crossed, or far from ours - and the fill keeps
-    our own quote, as before.
+    the fill uses it (operator, 26 Nov: "Fyers ka price"). Not connected,
+    slow, crossed or zero - and the fill keeps our own quote, as before.
 
     Broker's favour only (operator, 4 Dec): Fyers is taken only when it is
     worse for the client - a higher BUY, a lower SELL. Otherwise our own
     price stands. So a BUY fills at the higher of the two, a SELL at the
-    lower."""
+    lower.
+
+    No distance cap (operator, 31 Dec). Fyers used to be ignored when more
+    than 0.5 % from ours, as bad data. But on 24 and 30 Dec it was our feed
+    that was late or stuck, Fyers was right, and every one of ten such fills
+    went 0.5-0.9 % in the client's favour (DELHIVERY, POLICYBZR, BEL,
+    UNITDSPR, PRESTIGE, ENRIN, MANAPPURAM). So Fyers is taken at any distance."""
     if task is None:
         return None
     try:
@@ -222,27 +215,6 @@ async def _fyers_live_side(task: Any, action: OrderAction, kite_side: Decimal | 
     if side is None or side <= 0:
         return None
     if not kite_side or kite_side <= 0:
-        return side
-    worse_for_client = side > kite_side if action == OrderAction.BUY else side < kite_side
-    gap = abs(side - kite_side) / kite_side
-    if gap > FYERS_MAX_GAP:
-        # Further off than a fresher tick explains. When it is BETTER for the
-        # client, ours stands (Fyers is never taken in the client's favour).
-        # When it is WORSE, ours is most likely the stale one: take Fyers up to
-        # FYERS_WORSE_CAP (31 Dec 2026, client: Zerodha price fast and
-        # accurate, fewer Fyers deviations). Beyond that, the caller decides.
-        if not worse_for_client:
-            return None
-        if gap > FYERS_WORSE_CAP:
-            logger.warning(
-                "matching_engine_fyers_far_off",
-                extra={"fyers": str(side), "ours": str(kite_side), "action": str(action)},
-            )
-            raise FyersFarOffError(f"Fyers {side} vs ours {kite_side}")
-        logger.info(
-            "matching_engine_fyers_beyond_gap_taken",
-            extra={"fyers": str(side), "ours": str(kite_side), "action": str(action)},
-        )
         return side
     return max(side, kite_side) if action == OrderAction.BUY else min(side, kite_side)
 
@@ -413,18 +385,9 @@ async def execute_market_order(
         `_button_price`), else ours, else our LTP when the bid/ask is gone, so
         Fyers can't hand the client a better price."""
         btn = _button_price(order.action, expected_price, b, a, side) if market_fill else None
-        try:
-            fy = await _fyers_live_side(
-                fyers_task, order.action, btn or side or (ltp if ltp and ltp > 0 else None)
-            )
-        except FyersFarOffError:
-            fy = None
-            if may_refuse:
-                raise OrderRejectedError(
-                    "The price moved sharply while the order was being placed. "
-                    "Please check the price and try again.",
-                    code="PRICE_MOVED",
-                ) from None
+        fy = await _fyers_live_side(
+            fyers_task, order.action, btn or side or (ltp if ltp and ltp > 0 else None)
+        )
         return btn, fy
 
     bid, ask = _book(quote)
@@ -715,9 +678,7 @@ async def execute_market_order(
     is_closing = False
     if existing_pos is not None:
         cur_qty = to_decimal(existing_pos.quantity)
-        if cur_qty > 0 and order.action == OrderAction.SELL:
-            is_closing = True
-        elif cur_qty < 0 and order.action == OrderAction.BUY:
+        if cur_qty > 0 and order.action == OrderAction.SELL or cur_qty < 0 and order.action == OrderAction.BUY:
             is_closing = True
 
     charge_on = (
@@ -1187,8 +1148,8 @@ async def resting_order_closed_gate(rows: list[Any]) -> Callable[[Any], bool]:
         is_after_close,
         is_before_open,
         is_weekend,
-        now_ist as _now_ist_pend,
     )
+    from app.utils.time_utils import now_ist as _now_ist_pend
 
     _now_pend = _now_ist_pend()
     _is_weekend_pend = is_weekend(_now_pend.date())
